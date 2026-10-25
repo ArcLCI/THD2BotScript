@@ -133,7 +133,7 @@ function Zones.GetLegacy(bot)
 	end
 	-- 早苗使用独立开关；原生发布仍读取未过滤的Get，Clown的pathOnly过滤保持。
 	if Zones.SANAE_LEGACY_AVOIDANCE_ENABLED then
-		local ok,Native=pcall(require,GetScriptDirectory()..'/THDFuncLib/native_skill_path')
+		local ok,Native=pcall(require,GetScriptDirectory()..'/THDFuncLib/modes/evasive/native_skill_path')
 		if not ok or type(Native)~='table' or type(Native.SuppressSanae)~='function' then return result end
 		local managed,suppress=pcall(Native.SuppressSanae,bot)
 		if not managed or not suppress then return result end

@@ -15,7 +15,7 @@ local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidanc
 local Controller = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_controller')
 local Skill = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_avoidance')
 local Clown = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/clown_avoidance')
-local nativePublisherLoaded,NativeSkillPath = pcall(require,GetScriptDirectory()..'/THDFuncLib/native_skill_path')
+local nativePublisherLoaded,NativeSkillPath = pcall(require,GetScriptDirectory()..'/THDFuncLib/modes/evasive/native_skill_path')
 local publisherErrorAt
 local function PublishNativePath(bot)
 	local ok,err=false,NativeSkillPath

@@ -8,7 +8,7 @@ local Gank=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_gank')
 local GankConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
 local Lotus=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/lotus_pool')
 local ResourcePickup=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/resource_pickup')
-local KoakumaPosition=require(GetScriptDirectory()..'/THDFuncLib/koakuma_position')
+local KoakumaPosition=require(GetScriptDirectory()..'/THDFuncLib/heroes/koakuma/koakuma_position')
 local E={}
 local function State(bot)
 	bot.THD_RoamExecution=bot.THD_RoamExecution or {nextPrepare=-90}

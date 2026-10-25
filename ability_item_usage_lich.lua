@@ -1,7 +1,7 @@
 local Trace = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
-local Position = require(GetScriptDirectory()..'/THDFuncLib/koakuma_position')
+local Position = require(GetScriptDirectory()..'/THDFuncLib/heroes/koakuma/koakuma_position')
 require(GetScriptDirectory()..'/thd2_item_usage')
 
 local lastRangeKey = nil

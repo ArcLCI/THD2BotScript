@@ -2,7 +2,7 @@
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local Geometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
-local Wasteland = require(GetScriptDirectory()..'/THDFuncLib/wasteland_config')
+local Wasteland = require(GetScriptDirectory()..'/THDFuncLib/modes/rune/wasteland_config')
 local O = {VERSION='OPENING-RUNE-20261025-R8', DEADLINE=12, PICKUP_END=8, COMBAT_END=30}
 local HEALTH_TO_ADVANCE = 0.65
 local OBSERVATION_INTERVAL = 0.25
