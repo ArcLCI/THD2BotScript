@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 local Geometry = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/avoidance_geometry')
@@ -328,7 +329,7 @@ function B.Think(bot)
 		state.castOrigin = Vector(origin.x, origin.y, origin.z)
 		state.expires = DotaTime() + ability:GetCastPoint() + 0.55
 		bot.THD_TeiActionUntil = DotaTime() + ability:GetCastPoint() + 0.35
-		bot:Action_UseAbility(ability)
+		bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/heroes/tei/tei_backstep.lua:B.Think:331", "Action_UseAbility", nil, nil, nil) end) end
 		Log(bot, state, 'cast', 'facing_confirmed')
 		return true
 	end

@@ -1,3 +1,4 @@
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local TeamStrategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/team_strategy')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
@@ -207,8 +208,7 @@ local function IsRealEnemyHero(bot, target)
 	local botTeam = Safe(-2, function() return bot:GetTeam() end)
 	local opposingTeam = Safe(nil, function() return GetOpposingTeam() end)
 	if targetTeam == botTeam or (opposingTeam ~= nil and targetTeam ~= opposingTeam) then return false end
-	if target.IsKnownIllusion ~= nil and Safe(false, function() return target:IsKnownIllusion() end) then return false end
-	if target.HasModifier ~= nil and Safe(false, function() return target:HasModifier('modifier_illusion') end) then return false end
+	if Illusion.IsSuspected(target) then return false end
 	return true
 end
 

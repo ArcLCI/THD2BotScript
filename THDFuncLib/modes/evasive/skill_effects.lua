@@ -7,6 +7,9 @@ E.sources = {
 	{id='ability_thdots_tojiko04',prefix='tojiko04',modifier='modifier_thd_tojiko04_observation',kind='delayed_burst',
 		rawLow=200,rawHigh=450,armorFactor=40,markerTail=0.35,timeSlack=0.20,slow=0,
 		baseWeight=1.0,control=0,confidence='catalog_unattributed',scope='primary_and_echo_burst'},
+	-- 等级/增伤未归因，使用KV最高基础档作参考；此来源不交给旧逃离/桥接状态机。
+	{id='ability_thdots_clown04',prefix='clown04',modifier='modifier_thd_clown04_observation',kind='clown',pathOnly=true,
+		rawDps=280,manaMultiplier=2,confidence='catalog_unattributed',scope='clown04_only'},
 }
 local byId={};for _,profile in ipairs(E.sources) do byId[profile.id]=profile end
 function E.Get(id) return byId[id] end

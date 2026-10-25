@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
@@ -6,6 +7,8 @@ local Consumables = require(GetScriptDirectory()..'/THDFuncLib/consumable_invent
 local LotusItems = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/map_resource_items')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
 local Acceptance = require(GetScriptDirectory()..'/THDFuncLib/acceptance_observer')
+local CounterplayTrace = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_trace')
+local RetreatTP = require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/retreat_tp')
 
 
 local X = {ConsiderItemDesire = {}}
@@ -47,12 +50,23 @@ function X.IsItemInStash(name)
     return seenAt ~= nil and DotaTime() < seenAt + 6.05
 end
 
--- 当前注册的通用物品只有 TP，所有成功分支均返回 ground。
-function X.SetUseItem(item, target, castType)
+-- 通用入口兼容 TP 的地面目标，以及新增对策装备的单位目标。
+function X.SetUseItem(item, target, castType, motive)
     if item == nil or target == nil then return false end
     if bot:IsChanneling() or bot:IsUsingAbility() or bot:IsCastingAbility() then return false end
-    if castType ~= 'ground' then error('Unsupported generic item cast type: ' .. tostring(castType)) end
-    bot:Action_UseAbilityOnLocation(item, target)
+    if castType == 'entity' then
+        if Actions.Protected(bot) then return false end
+        bot:Action_UseAbilityOnEntity(item,target)
+        Actions.Protect(bot,item,0.15)
+        bot.THD_CounterplayItemUntil=DotaTime()+0.15
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.FinalSite,bot,item,
+            'ability_item_usage_generic.lua:X.SetUseItem:counterplay','Action_UseAbilityOnEntity',target,nil,motive) end
+    elseif castType == 'ground' then
+        if Actions.Protected(bot) then return false end
+        bot:Action_UseAbilityOnLocation(item, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_generic.lua:X.SetUseItem:55", "Action_UseAbilityOnLocation", target, nil, motive) end) end
+        -- 保护 TP 发单到前摇/持续施法建立的短窗口，后续由已有动作保护识别真实读条。
+        Actions.Protect(bot, item, 0.4)
+    else error('Unsupported generic item cast type: ' .. tostring(castType)) end
     return true
 end
 
@@ -295,7 +309,7 @@ function X.TryTerrainEscapeItem()
 				if escapeLocation ~= nil then
 					state.lastEscapeTime = now
 					bot:Action_ClearActions(false)
-					bot:Action_UseAbilityOnLocation(item, escapeLocation)
+					bot:Action_UseAbilityOnLocation(item, escapeLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_generic.lua:X.TryTerrainEscapeItem:298", "Action_UseAbilityOnLocation", escapeLocation, nil, nil) end) end
 					return true
 				end
 			end
@@ -447,6 +461,9 @@ function GetNumStashItem( unit )
 end
 
 function IsThereRecipeInStash( unit )
+	-- 先验证句柄和敌方可见性；无法读取时不报告存在配方。
+	if unit == nil or unit:IsNull()
+		or (unit:GetTeam() ~= GetTeam() and not unit:CanBeSeen()) then return false end
 	local amount = 0
 
 	for i = 9, 14
@@ -673,7 +690,7 @@ local function ItemUsageComplement()
 			if	X.ConsiderItemDesire[sItemName] ~= nil
 				and not X.IsItemInStash( sItemName )
 			then
-				local nItemDesire, hItemTarget, sCastType, sMotive = X.ConsiderItemDesire[sItemName]( hItem )
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemDesire[sItemName]") end; local nItemDesire, hItemTarget, sCastType, sMotive = X.ConsiderItemDesire[sItemName]( hItem ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_generic.lua:ItemUsageComplement:nItemDesire", "ConsiderItemDesire[sItemName]") end
 
 				if nItemDesire > 0
 				then
@@ -686,16 +703,24 @@ local function ItemUsageComplement()
 						J.SetReportMotive( bDebugMode, sItemName..'→'..sMotive )
 					end
 
-					X.SetUseItem( hItem, hItemTarget, sCastType )
-
-					return nSlot + 1
+					if X.SetUseItem( hItem, hItemTarget, sCastType, sMotive ) then return nSlot + 1 end
 				end
 			end
 		end
 	end
 
+	if ConsiderNeutralItems() then return BOT_ACTION_DESIRE_ABSOLUTE end
 	return BOT_ACTION_DESIRE_NONE
 
+end
+
+-- 已有英雄入口继续拥有相对优先级；通用入口只补无人管理的持有装备。
+local CounterplayEntry = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_entry')
+for itemName in pairs(CounterplayEntry.Owners) do
+	X.ConsiderItemDesire[itemName]=function(item)
+		local desire,target,reason=CounterplayEntry.Consider(bot,item,ConsiderItemCounterplay)
+		return desire,target,'entity',reason
+	end
 end
 
 --TP
@@ -705,8 +730,12 @@ X.ConsiderItemDesire["item_tpscroll"] = function( hItem )
 	if bot:GetActiveMode() == BOT_MODE_RUNE
 		or ( bot:IsRooted() )
 		or ( bot:HasModifier( "modifier_teleporting" ) )
+		or Actions.Protected(bot)
 		or (J.IsRoshanCommitmentActive(bot) and GetUnitToLocationDistance(bot, J.GetCurrentRoshanLocation()) <= 2800)
-	then return BOT_ACTION_DESIRE_NONE end
+	then
+		RetreatTP.Reset(bot)
+		return BOT_ACTION_DESIRE_NONE
+	end
 
 	if bot:GetHealth() < 240
 	then
@@ -718,13 +747,22 @@ X.ConsiderItemDesire["item_tpscroll"] = function( hItem )
 			math.huge
 		)
 		if bot:GetHealth() < incomingDamage
-		then return BOT_ACTION_DESIRE_NONE end
+		then
+			RetreatTP.Reset(bot)
+			return BOT_ACTION_DESIRE_NONE
+		end
 	end
 
-	if bot.healInBase then return BOT_ACTION_DESIRE_NONE end
+	if bot.healInBase then
+		RetreatTP.Reset(bot)
+		return BOT_ACTION_DESIRE_NONE
+	end
 
 	local nNearbyEnemyTowers = bot:GetNearbyTowers( 888, true )
-	if #nNearbyEnemyTowers > 0 then return BOT_ACTION_DESIRE_NONE end
+	if #nNearbyEnemyTowers > 0 then
+		RetreatTP.Reset(bot)
+		return BOT_ACTION_DESIRE_NONE
+	end
 
 	local tpLoc = nil
 	local sCastType = 'ground'
@@ -737,12 +775,14 @@ X.ConsiderItemDesire["item_tpscroll"] = function( hItem )
 	local nMode = bot:GetActiveMode()
 	local nModeDesire = bot:GetActiveModeDesire()
 	local botLocation = bot:GetLocation()
-	local botHP = J.GetHP( bot )
-	local botMP = J.GetMP( bot )
 	local nEnemyCount = X.GetNumHeroWithinRange( 1600 )
-	local nAllyCount = J.GetAllyCount( bot, 1600 )
 
 	if bot:GetLevel() > 12 and bot:DistanceFromFountain() < 600 then nMinTPDistance = nMinTPDistance + 600 end
+
+	local isRetreating = J.IsRetreating(bot)
+		and (nMode ~= BOT_MODE_RETREAT or nModeDesire >= BOT_MODE_DESIRE_MODERATE or J.IsSeriouslyRetreating(bot))
+		and bot:GetLevel() >= 3
+	local retreatMotive = RetreatTP.Consider(bot, hItem, isRetreating, nMinTPDistance)
 
 	if X.IsTerrainStuck()
 		and bot:DistanceFromFountain() > TERRAIN_STUCK_FOUNTAIN_RESET_DISTANCE
@@ -818,41 +858,13 @@ X.ConsiderItemDesire["item_tpscroll"] = function( hItem )
 		end
 	end
 
-	--撤退
-	if J.IsRetreating(bot)
-		and (nMode ~= BOT_MODE_RETREAT or nModeDesire >= BOT_MODE_DESIRE_MODERATE or J.IsSeriouslyRetreating(bot))
-		and bot:GetLevel() >= 3
-	then
-
-		--第一种情况:无敌人无大药回家恢复
-		if botHP < 0.16
-			and ( bot:WasRecentlyDamagedByAnyHero( 8.0 ) or botHP < 0.12 )
-			and nEnemyCount == 0
-			and bot:DistanceFromFountain() > nMinTPDistance
-		then
-			tpLoc = J.GetTeamFountain()
-			sCastMotive = '撤退:1'
-
-			return BOT_ACTION_DESIRE_HIGH, tpLoc, sCastType, sCastMotive
+	-- 回泉场景与读条位置分别判断；不满足时继续由当前撤退/保命动作处理。
+	if isRetreating then
+		if retreatMotive ~= nil then
+			return BOT_ACTION_DESIRE_HIGH, J.GetTeamFountain(), sCastType, retreatMotive
 		end
-
-
-		--第二种情况:有多个敌人但可以卡视野TP
-		local nAttackAllyList = J.GetNearbyHeroes(bot, 1500, false, BOT_MODE_ATTACK )
-		if botHP < ( 0.15 + 0.24 * nEnemyCount )
-			and #nAttackAllyList == 0
-			and bot:WasRecentlyDamagedByAnyHero( 6.0 )
-			and X.CanJuke()
-			and nEnemyCount <= ( botHP < 0.4 and 2 or 3 )
-			and nAllyCount <= 2
-			and bot:DistanceFromFountain() > nMinTPDistance - 600
-		then
-			tpLoc = J.GetTeamFountain()
-			sCastMotive = '撤退:2'
-
-			return BOT_ACTION_DESIRE_HIGH, tpLoc, sCastType, sCastMotive
-		end
-
+		-- 撤退没有通过安全门时，不再落入后面的支援 TP 分支。
+		return BOT_ACTION_DESIRE_NONE
 	end
 
 	--支援团战和守家
@@ -1008,63 +1020,16 @@ function X.GetPushTPLocation( nLane )
 
 end
 
-function X.CanJuke()
-
-	local allyTowers = bot:GetNearbyTowers( 350, false )
-
-	if allyTowers[1] ~= nil
-		and allyTowers[1]:DistanceFromFountain() > bot:DistanceFromFountain() + 100
-		and J.GetEnemyCount( bot, 700 ) == 0
-	then return true end
-
-	local enemyPids = GetTeamPlayers( GetOpposingTeam() )
-
-	local heroHG = GetHeightLevel( bot:GetLocation() )
-	for i = 1, #enemyPids
-	do
-		local info = GetHeroLastSeenInfo( enemyPids[i] )
-		if info ~= nil then
-			local dInfo = info[1]
-			if dInfo ~= nil
-				and dInfo.time_since_seen < 2.0
-			then
-				if GetUnitToLocationDistance( bot, dInfo.location ) < 1300
-					and GetHeightLevel( dInfo.location ) < heroHG
-				then
-					return false
-				end
-
-				if GetUnitToLocationDistance( bot, dInfo.location ) < 600
-				then
-					local hNearbyEnemyHeroList = J.GetNearbyHeroes(bot, 600, true, BOT_MODE_NONE )
-					if #hNearbyEnemyHeroList == 0
-					then
-						return false
-					end
-				end
-			end
-		end
-	end
-	local totalDamage = 0
-	local nEnemies = J.GetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE )
-	for _, enemy in pairs( nEnemies )
-	do
-		local enemyDamage = CombatPower.EstimateAttackDamage(enemy, bot, 4.0, 1)
-		if enemyDamage == nil then return false end
-		totalDamage = totalDamage + enemyDamage
-		if bot:OriginalGetHealth() <= totalDamage then
-			return false
-		end
-	end
-	return true
-end
-
 local function NoteItemUsageSkip(unit,reason)
 	LotusItems.Observe(unit,reason,'entry')
 end
 
 function ItemUsageThink()
 	if RefreshBotHandle() then return end
+	-- 紧急中立先检查，公共入口会让出已有施法/物品保护窗口。
+	if ConsiderNeutralEmergencyItems(bot,nil,false) then return end
+	pcall(CounterplayTrace.Pump,bot,'generic_item')
+	if DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return end
 	Acceptance.Pump(bot) -- 每秒只读一次，保护窗口内也保留观测。
 	-- 妹红从候选交接到冲锋/变蛋结束统一拥有动作，通用物品不能插单。
 	if Actions.MokouProtected(bot) or (bot.THD_MokouAction ~= nil and DotaTime() <= bot.THD_MokouAction.expires) then return end
@@ -1091,6 +1056,10 @@ end
 
 function AbilityUsageThink()
 	if RefreshBotHandle() then return end
+	-- 紧急中立先检查，公共入口会让出已有施法/物品保护窗口。
+	if ConsiderNeutralEmergencyItems(bot,nil,false) then return end
+	pcall(CounterplayTrace.Pump,bot,'generic_ability')
+	if DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return end
 	Acceptance.Pump(bot) -- 每秒只读一次，保护窗口内也保留观测。
 	if Actions.MokouProtected(bot) or (bot.THD_MokouAction ~= nil and DotaTime() <= bot.THD_MokouAction.expires) then return end
 	if Actions.RunePickupProtected(bot) then return end

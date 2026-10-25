@@ -1,11 +1,7 @@
+require(GetScriptDirectory()..'/bot_generic')
+local Minions=require(GetScriptDirectory()..'/THDFuncLib/heroes/shikieiki/shikieiki_minions')
 
-require(GetScriptDirectory() ..  "/bot_generic")
-
-----------------------------------------------------------------------------------------------------
-
-
-function MinionThink( hMinionUnit )
-
-	THD2MinionThink( hMinionUnit )
-
+function MinionThink(unit)
+    if Minions.Think(GetBot(),unit) then return end
+    THD2MinionThink(unit)
 end

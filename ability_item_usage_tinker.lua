@@ -1,3 +1,5 @@
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -122,12 +124,7 @@ local function HasModifier(unit, modifierName)
 end
 
 local function IsPossibleIllusionSafe(unit)
-	if type(IsPossibleIllusion) == "function" then
-		local ok, result = pcall(IsPossibleIllusion, unit)
-		if ok then return result == true end
-	end
-	return HasModifier(unit, "modifier_illusion")
-		or HasModifier(unit, "modifier_flandre01_illusion_model")
+	return Illusion.IsSuspected(unit)
 end
 
 local function IsVisibleRealEnemy(bot, enemy)
@@ -444,19 +441,19 @@ local function WasActionJustIssued(bot)
 end
 
 local function UseAbility(bot, ability)
-	bot:Action_UseAbility(ability)
+	bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_tinker.lua:UseAbility:447", "Action_UseAbility", nil, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
 
 local function UseAbilityOnEntity(bot, ability, target)
-	bot:Action_UseAbilityOnEntity(ability, target)
+	bot:Action_UseAbilityOnEntity(ability, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_tinker.lua:UseAbilityOnEntity:453", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
 
 local function UseAbilityOnLocation(bot, ability, location)
-	bot:Action_UseAbilityOnLocation(ability, location)
+	bot:Action_UseAbilityOnLocation(ability, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_tinker.lua:UseAbilityOnLocation:459", "Action_UseAbilityOnLocation", location, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
@@ -811,36 +808,17 @@ local function TryUseMorenjingjuan(bot, enemies, retreatOnly)
 	if item == nil then return false end
 	local reportedRange = SafeCall(item, "GetCastRange", 600)
 	local castRange = reportedRange > 0 and math.min(600, reportedRange) or 600
-	local target = nil
-	local closestDistance = math.huge
-	if retreatOnly then
-		for _, enemy in pairs(enemies) do
-			local distance = UnitDistance(bot, enemy)
-			if distance <= castRange
-			and distance < closestDistance
-			and CanTargetEnemy(bot, enemy)
-			and not IsHardControlled(enemy)
-			and IsRecentPursuer(bot, enemy)
-			then
-				target = enemy
-				closestDistance = distance
-			end
-		end
-	else
-		if not IsGoingOnSomeone(bot)
-		or SafeCall(bot, "GetActiveModeDesire", 0) < (BOT_MODE_DESIRE_HIGH or 0.6)
-		then
-			return false
-		end
-		target = GetProperTarget(bot)
-		if not CanTargetEnemy(bot, target)
-		or UnitDistance(bot, target) > castRange
-		or IsHardControlled(target)
-		then
-			target = nil
-		end
-	end
-	if target ~= nil then return UseAbilityOnEntity(bot, item, target) end
+	-- 飞船准备、撤退飞行与击杀 Q 的优先级由外层原流程保留。
+	if not retreatOnly and (not IsGoingOnSomeone(bot)
+		or SafeCall(bot,'GetActiveModeDesire',0)<(BOT_MODE_DESIRE_HIGH or 0.6)) then return false end
+	local desire,target=ConsiderItemCounterplay(item,{
+		enemies=enemies,castRange=castRange,retreat=retreatOnly,retreatOnly=retreatOnly,
+		isPursuer=function(enemy) return IsRecentPursuer(bot,enemy) end,
+		targetFilter=function(enemy)
+			return CanTargetEnemy(bot,enemy) and (not retreatOnly or IsRecentPursuer(bot,enemy))
+		end,
+	})
+	if desire>0 then return UseAbilityOnEntity(bot,item,target) end
 	return false
 end
 
@@ -1090,6 +1068,8 @@ local function TryUseShardMana(bot, abilityEx)
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
 	if bot == nil or not SafeCall(bot, "IsAlive", false) then return end
 	-- 正式长距离飞行允许在途中尝试开启月耀秘石；其余动作仍由飞行生命周期硬锁。
@@ -1098,6 +1078,9 @@ function AbilityUsageThink()
 		return
 	end
 	if type(IsBotAwake) == "function" and not IsBotAwake() then return end
+	-- 大招自晕已迁移为原生前摇，在任何物品/技能候选前保护实际施法阶段。
+	local castingUltimate = GetAbility(bot, YUMEMI_R)
+	if castingUltimate ~= nil and SafeCall(castingUltimate, "IsInAbilityPhase", false) then return end
 	if HasModifier(bot, ULTIMATE_MODIFIER) then return end
 	if WasActionJustIssued(bot) or SafeJ("CanNotUseAction", false, bot) then return end
 
@@ -1140,7 +1123,15 @@ function AbilityUsageThink()
 	if TryUseShardMana(bot, abilityEx) then return end
 	if TryUseE(bot, abilityE, enemies, retreating, true) then return end
 	if TryUseQUtility(bot, abilityQ, enemies) then return end
+	-- 新增缴械只作现有技能/飞行流程后的补充，仍走梦美自己的动作确认。
+	local disarm=GetReadyItem('item_tingshiyice')
+	if disarm then
+		local desire,target=ConsiderItemCounterplay(disarm,{enemies=enemies})
+		if desire>0 and UseAbilityOnEntity(bot,disarm,target) then return end
+	end
 	if type(ConsiderNeutralItems) == "function" then ConsiderNeutralItems() end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 if YUMEMI_BOT_TEST_EXPORTS then

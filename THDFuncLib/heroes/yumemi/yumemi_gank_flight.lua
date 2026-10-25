@@ -1,3 +1,5 @@
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Flight = {}
 
 Flight.ROUTE = 'yumemi_w'
@@ -62,8 +64,7 @@ local function IsValidTarget(bot, target)
 	if target.CanBeSeen == nil or not Safe(false, function() return target:CanBeSeen() end) then return false end
 	if target.IsAlive ~= nil and not Safe(false, function() return target:IsAlive() end) then return false end
 	if target.IsHero == nil or not Safe(false, function() return target:IsHero() end) then return false end
-	if target.IsKnownIllusion ~= nil and Safe(false, function() return target:IsKnownIllusion() end) then return false end
-	if HasModifier(target, 'modifier_illusion') then return false end
+	if Illusion.IsSuspected(target) then return false end
 	if target.IsMagicImmune ~= nil and Safe(false, function() return target:IsMagicImmune() end) then return false end
 	if target.IsInvulnerable ~= nil and Safe(false, function() return target:IsInvulnerable() end) then return false end
 	local botTeam = Safe(nil, function() return bot:GetTeam() end)
@@ -228,7 +229,7 @@ function Flight.TryUseScheduledMoon(bot, now)
 		return false, state.orderCount > 0 and 'accepted_unobserved' or 'item_unavailable'
 	end
 	if bot.Action_UseAbility == nil then return false, 'action_unavailable' end
-	bot:Action_UseAbility(item)
+	bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "THDFuncLib/heroes/yumemi/yumemi_gank_flight.lua:Flight.TryUseScheduledMoon:231", "Action_UseAbility", nil, nil, nil) end) end
 	state.orderCount = state.orderCount + 1
 	state.lastOrderTime = currentTime
 	return true, 'ordered'

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() ..  "/thd2_item_recipe_list")
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local RoamConfig = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
@@ -226,7 +227,7 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 
 	local tableItemsToBuyFullList = GetFullPurchaseList(tableItemsToBuy)
 	if not tableItemsToBuyFullList then
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:229") end; return -1
 	end
 
 	if not last_purchased[runnerSeedID] then
@@ -238,7 +239,7 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 			-- print(runnerSeedID .. ' still thinking.')
 			last_purchase[runnerSeedID] = RealTime()
 		else
-			return -1
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:241") end; return -1
 		end
 	end
 
@@ -263,7 +264,7 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 
 	if runnerSeedIDCounter[runnerSeedID] == false then
 		npcBot:SetNextItemPurchaseValue( 0 )
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:266") end; return -1
 	end
 
 	--basic checking end
@@ -273,19 +274,19 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 	-- don't use SeedID to recognize caster, create own seed instead
 	if FixMultiTriggedScript(runnerSeed) == false then
 		npcBot:SetNextItemPurchaseValue( 0 )
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:276") end; return -1
 	end
 	-- 启用的战术消耗品补货必须先于常规出装完成后的提前返回，确保粉等资源仍可持续补充。
 	if TryPurchaseRoamConsumable(npcBot, runnerSeed) then
 		last_purchased[runnerSeedID] = false
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:281") end; return -1
 	end
 
 	--print(GetNowEquipment(runnerSeed))
 	if ( #tableItemsToBuyFullList < GetNowEquipment(runnerSeed) )
 	then
 		npcBot:SetNextItemPurchaseValue( 0 )
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:288") end; return -1
 	end
 
 	--prevent drop items from stash
@@ -298,17 +299,21 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 	local sNextItem = tableItemsToBuyFullList[GetNowEquipment(runnerSeed)]
 	if not CanPurchaseEdibleImmediate(runnerSeed, sNextItem) then
 		npcBot:SetNextItemPurchaseValue( 0 )
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:301") end; return -1
 	end
 	if purchase_retry_time[runnerSeed] ~= nil and RealTime() < purchase_retry_time[runnerSeed] then
 		npcBot:SetNextItemPurchaseValue( GetItemCost( sNextItem ) )
-		return -1
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:305") end; return -1
 	end
 
 	if ( npcBot:GetGold() >= GetItemCost( sNextItem ) )
 	then
-		print(npcBot:GetPlayerID().."[ItemPurchase] purchasing "..sNextItem)
-		local purchaseResult = npcBot:ActionImmediate_PurchaseItem( sNextItem )
+		-- 成交记录保留本次物品；推进后的下一材料单列，末项也要有成功回执。
+		local purchaseItem, purchaseIndex = sNextItem, GetNowEquipment(runnerSeed)
+		local goldBefore, purchaseCost = npcBot:GetGold(), GetItemCost(purchaseItem)
+		print(string.format('%d[ItemPurchase] purchasing %s revision=R5 t=%.3f index=%d total=%d gold_before=%d cost=%d evidence=attempt',
+			npcBot:GetPlayerID(),purchaseItem,DotaTime(),purchaseIndex,#tableItemsToBuyFullList,goldBefore,purchaseCost))
+		local purchaseResult = npcBot:ActionImmediate_PurchaseItem( purchaseItem )
 		if purchaseResult == PURCHASE_ITEM_SUCCESS then
 			if IsEdibleImmediateItem(sNextItem) then
 				edible_purchase_count[runnerSeed] = (edible_purchase_count[runnerSeed] or 0) + 1
@@ -318,8 +323,10 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 			sNextItem = tableItemsToBuyFullList[nextPurchase]
 			if sNextItem ~= nil then
 				npcBot:SetNextItemPurchaseValue( GetItemCost( sNextItem ) )
-				print(npcBot:GetPlayerID().."[ItemPurchase] purchased "..sNextItem)
 			end
+			print(string.format('%d[ItemPurchase] purchased %s revision=R5 t=%.3f index=%d total=%d next=%s gold_before=%d gold_after=%d result=%s evidence=purchase_api_success_not_delivery',
+				npcBot:GetPlayerID(),purchaseItem,DotaTime(),purchaseIndex,#tableItemsToBuyFullList,
+				sNextItem or 'none',goldBefore,npcBot:GetGold(),tostring(purchaseResult)))
 			last_purchased[runnerSeedID] = true
 		else
 			purchase_retry_time[runnerSeed] = RealTime() + 3.0
@@ -329,7 +336,7 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 		last_purchased[runnerSeedID] = false
 	end
 	if nextPurchase ~= nil then
-		return nextPurchase
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:332") end; return nextPurchase
 	end
-	return -1
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:334") end; return -1
 end

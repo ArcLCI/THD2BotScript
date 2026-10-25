@@ -1,3 +1,4 @@
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local TeamStrategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/team_strategy')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
@@ -154,12 +155,7 @@ local function IsRealVisibleEnemyHero(bot, unit)
 	if unitTeam == botTeam or (opposingTeam ~= nil and unitTeam ~= opposingTeam) then return false end
 	if not Safe(false, function() return unit:IsHero() end) then return false end
 	if GetPlayerID(unit) < 0 then return false end
-	if unit.IsKnownIllusion ~= nil and Safe(false, function() return unit:IsKnownIllusion() end) then return false end
-	if unit.HasModifier ~= nil
-		and Safe(false, function() return unit:HasModifier('modifier_illusion') end)
-	then
-		return false
-	end
+	if Illusion.IsSuspected(unit) then return false end
 	return true
 end
 

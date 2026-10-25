@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. '/thd2_item_usage')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 local Geometry = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/avoidance_geometry')
@@ -52,8 +53,8 @@ local function Issue(bot, ability, location)
 	-- 每次仅下一条命令，短窗口覆盖尚未进入原生前摇的发单间隙。
 	local margin = ability:GetName() == 'ability_thdots_tei02' and 0.35 or 0.15
 	bot.THD_TeiActionUntil = DotaTime() + math.max(0, ability:GetCastPoint()) + margin
-	if location ~= nil then bot:Action_UseAbilityOnLocation(ability, location)
-	else bot:Action_UseAbility(ability) end
+	if location ~= nil then bot:Action_UseAbilityOnLocation(ability, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_gyrocopter.lua:Issue:55", "Action_UseAbilityOnLocation", location, nil, nil) end) end
+	else bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_gyrocopter.lua:Issue:56", "Action_UseAbility", nil, nil, nil) end) end end
 	print(string.format('[BOT][Tei] run=%s team=%d player=%d event=order ability=%s game_time=%.2f',
 		RUN_ID, bot:GetTeam(), bot:GetPlayerID(), ability:GetName(), DotaTime()))
 	return true
@@ -164,6 +165,8 @@ local function BuffRemaining(bot, modifierName)
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
 	-- 爆发推进必须先于0.10秒常规决策节流、共享资源物品及自身动作保护。
 	if Burst.Update(bot) then return end
@@ -345,5 +348,7 @@ function AbilityUsageThink()
 	if redHorse ~= nil and #enemies == 0 and not retreat and J.GetHP(bot) < 0.75 then
 		Issue(bot, redHorse); return
 	end
-	if ConsiderNeutralItems ~= nil then ConsiderNeutralItems() end
+	if ConsiderNeutralItems ~= nil and ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end

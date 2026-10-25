@@ -1,3 +1,4 @@
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local Retreat = {}
 local Capabilities = require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/aba_retreat_capabilities')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
@@ -237,13 +238,13 @@ local function SimulateTower(bot, tower, record, incomingCount, horizon, protect
 		record.highGround = highGround
 	end
 
-	-- 与当前 T3/T4 三级被动一致；缺失热血战魂时不再虚构攻速增长。
-	local damagePerStack = record.damagePerStack or (highGround and 15 or 0)
+	-- nostalgia 高地塔不带额外叠伤；仅在读到实际技能时计入，缺失时按零处理。
+	local damagePerStack = record.damagePerStack or 0
 	local resetTime = record.resetTime or 15
 	local attackSpeedPerStack = record.attackSpeedPerStack or 0
 	local maxFervor = record.maxFervor or 0
 	if canInspect and highGround then
-		damagePerStack = GetAbilitySpecial(tower, 'tower_ursa_fury_swipes', 'damage_per_stack', 15)
+		damagePerStack = GetAbilitySpecial(tower, 'tower_ursa_fury_swipes', 'damage_per_stack', 0)
 		resetTime = GetAbilitySpecial(tower, 'tower_ursa_fury_swipes', 'bonus_reset_time', 15)
 		attackSpeedPerStack = GetAbilitySpecial(tower, 'tower_troll_warlord_fervor', 'attack_speed', 0)
 		maxFervor = GetAbilitySpecial(tower, 'tower_troll_warlord_fervor', 'max_stacks', 0)
@@ -574,22 +575,7 @@ function Retreat.GetTowerThreat(bot, horizon, protection, forceAnalysis)
 end
 
 local function IsKnownIllusion(hero)
-	if not CanInspectUnit(hero) or not hero:IsHero() then return false end
-	if hero:GetTeam() == GetTeam() then return hero:IsIllusion() end
-
-	-- Bot API 禁止对敌方直接调用 IsIllusion，只使用可见 modifier 和公开玩家状态判断。
-	if hero:HasModifier('modifier_illusion')
-	or hero:HasModifier('modifier_flandre01_illusion_model')
-	then
-		return true
-	end
-
-	local playerId = hero:GetPlayerID()
-	if playerId ~= nil and playerId >= 0 then
-		if not IsHeroAlive(playerId) then return true end
-		if GetHeroLevel(playerId) > hero:GetLevel() then return true end
-	end
-	return false
+	return Illusion.IsSuspected(hero)
 end
 
 local function IsRealVisibleHero(hero)

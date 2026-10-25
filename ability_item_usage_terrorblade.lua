@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 local CombatPower = require(GetScriptDirectory() .. "/THDFuncLib/combat_power")
@@ -112,19 +113,19 @@ local function WasActionJustIssued(bot)
 end
 
 local function UseAbility(bot, ability)
-	bot:Action_UseAbility(ability)
+	bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_terrorblade.lua:UseAbility:115", "Action_UseAbility", nil, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
 
 local function UseAbilityOnEntity(bot, ability, target)
-	bot:Action_UseAbilityOnEntity(ability, target)
+	bot:Action_UseAbilityOnEntity(ability, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_terrorblade.lua:UseAbilityOnEntity:121", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
 
 local function UseAbilityOnLocation(bot, ability, location)
-	bot:Action_UseAbilityOnLocation(ability, location)
+	bot:Action_UseAbilityOnLocation(ability, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_terrorblade.lua:UseAbilityOnLocation:127", "Action_UseAbilityOnLocation", location, nil, nil) end) end
 	MarkAction(bot)
 	return true
 end
@@ -628,6 +629,8 @@ local function TryUseRegularItems(bot, enemies)
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
 	if bot == nil or not SafeCall(bot, "IsAlive", false) then return end
 	if type(ObserveAbilityUsageTask) == 'function' then
@@ -694,7 +697,9 @@ function AbilityUsageThink()
 	end
 
 	if TryUseRegularItems(bot, enemies) then return end
-	if ConsiderNeutralItems ~= nil then ConsiderNeutralItems() end
+	if ConsiderNeutralItems ~= nil and ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 if ORANGE_BOT_TEST_EXPORTS then

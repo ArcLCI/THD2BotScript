@@ -1,3 +1,5 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
+local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 
@@ -70,18 +72,18 @@ local function TryUseHorseItems(bot)
 	-- 马王需要同时负责开启和关闭，优先处理其切换状态。
 	local itemHorseKing = IsItemAvailable("item_horse_king")
 	if itemHorseKing ~= nil and itemHorseKing:IsFullyCastable() then
-		local desire = ConsiderItemHorseKing(itemHorseKing)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local desire = ConsiderItemHorseKing(itemHorseKing); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:TryUseHorseItems:desire", "ConsiderItemHorseKing") end
 		if desire > BOT_ACTION_DESIRE_NONE then
-			bot:Action_UseAbility(itemHorseKing)
+			bot:Action_UseAbility(itemHorseKing); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, itemHorseKing, "ability_item_usage_lone_druid.lua:TryUseHorseItems:76", "Action_UseAbility", nil, "ability_item_usage_lone_druid.lua:TryUseHorseItems:desire", nil) end) end
 			return true
 		end
 	end
 
 	local itemHorseRed = IsItemAvailable("item_horse_red")
 	if itemHorseRed ~= nil and itemHorseRed:IsFullyCastable() then
-		local desire = ConsiderItemHorseRed(itemHorseRed)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseRed") end; local desire = ConsiderItemHorseRed(itemHorseRed); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:TryUseHorseItems:desire", "ConsiderItemHorseRed") end
 		if desire > BOT_ACTION_DESIRE_NONE then
-			bot:Action_UseAbility(itemHorseRed)
+			bot:Action_UseAbility(itemHorseRed); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, itemHorseRed, "ability_item_usage_lone_druid.lua:TryUseHorseItems:85", "Action_UseAbility", nil, "ability_item_usage_lone_druid.lua:TryUseHorseItems:desire", nil) end) end
 			return true
 		end
 	end
@@ -93,7 +95,7 @@ end
 
 local function ConsiderAbilityShizuha01(bot, ability)
 	if not IsAbilityReady(ability) then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:97") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local castRange = ability:GetCastRange()
@@ -102,11 +104,12 @@ local function ConsiderAbilityShizuha01(bot, ability)
 	local enemies = CachedGetNearbyHeroes(bot, castRange + radius, true, BOT_MODE_NONE)
 
 	-- 多人控制优先于对当前单体目标直接施法。
-	local heroAoE = CachedFindAoELocation(
-		bot, 61001, true, true, bot:GetLocation(), castRange, radius, castPoint, 0
+	-- 英雄进攻选点排除可疑幻象，返回人数按最终生效范围复核。
+	local heroAoE = FindEnemyHeroAoELocation(
+		bot, 61001, bot:GetLocation(), castRange, radius, castPoint, 0, {filter = IsValidEnemyHero}
 	)
 	if heroAoE.count ~= nil and heroAoE.count >= 2 and heroAoE.targetloc ~= nil then
-		return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:110") end; return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
 	end
 
 	if J.IsRetreating(bot, 'ability_thdots_shizuha01') then
@@ -114,7 +117,7 @@ local function ConsiderAbilityShizuha01(bot, ability)
 			if IsValidEnemyHero(enemy) and bot:WasRecentlyDamagedByHero(enemy, 2.0) then
 				local location = enemy:GetExtrapolatedLocation(castPoint)
 				if IsLocationInCastRange(bot, location, castRange) then
-					return BOT_ACTION_DESIRE_HIGH, location
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:118") end; return BOT_ACTION_DESIRE_HIGH, location
 				end
 			end
 		end
@@ -122,10 +125,12 @@ local function ConsiderAbilityShizuha01(bot, ability)
 
 	if IsCombatMode(bot) then
 		local target = GetPreferredEnemyHero(bot, enemies)
-		if target ~= nil then
+		-- 已定身但仍能攻击时，静叶的缴械有独立价值。
+		if target ~= nil and ((target:IsRooted() and not target:IsDisarmed() and not target:IsStunned())
+			or Control.Evaluate(target, { dimension = 'movement', impactDelay = castPoint }).decision == 'ALLOW') then
 			local location = target:GetExtrapolatedLocation(castPoint)
 			if IsLocationInCastRange(bot, location, castRange) then
-				return BOT_ACTION_DESIRE_HIGH, location
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:131") end; return BOT_ACTION_DESIRE_HIGH, location
 			end
 		end
 	end
@@ -135,11 +140,11 @@ local function ConsiderAbilityShizuha01(bot, ability)
 			bot, 61002, true, false, bot:GetLocation(), castRange, radius, castPoint, 0
 		)
 		if creepAoE.count ~= nil and creepAoE.count >= 4 and creepAoE.targetloc ~= nil then
-			return BOT_ACTION_DESIRE_MODERATE, creepAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:141") end; return BOT_ACTION_DESIRE_MODERATE, creepAoE.targetloc
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha01", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha01:145") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -148,7 +153,7 @@ local function ConsiderAbilityShizuhaEx(bot, abilityEx, ability05)
 	if not IsAbilityReady(abilityEx)
 		or not bot:HasModifier("modifier_item_aghanims_shard")
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:154") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local castRange = abilityEx:GetCastRange()
@@ -159,17 +164,17 @@ local function ConsiderAbilityShizuhaEx(bot, abilityEx, ability05)
 
 	-- 同时拥有神杖技能时，优先造树来衔接 05。
 	if IsAbilityReady(ability05) then
-		local heroAoE = CachedFindAoELocation(
-			bot, 61003, true, true, bot:GetLocation(), castRange, treeRadius, castPoint, 0
+		local heroAoE = FindEnemyHeroAoELocation(
+			bot, 61003, bot:GetLocation(), castRange, treeRadius, castPoint, 0, {filter = IsValidEnemyHero}
 		)
 		if heroAoE.count ~= nil and heroAoE.count >= 2 and heroAoE.targetloc ~= nil then
-			return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:169") end; return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
 		end
 
 		if target ~= nil and IsDisabledTarget(target) then
 			local location = target:GetExtrapolatedLocation(castPoint)
 			if IsLocationInCastRange(bot, location, castRange) then
-				return BOT_ACTION_DESIRE_VERYHIGH, location
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:175") end; return BOT_ACTION_DESIRE_VERYHIGH, location
 			end
 		end
 	end
@@ -177,7 +182,7 @@ local function ConsiderAbilityShizuhaEx(bot, abilityEx, ability05)
 	if IsCombatMode(bot) and target ~= nil then
 		local location = target:GetExtrapolatedLocation(castPoint)
 		if IsLocationInCastRange(bot, location, castRange) then
-			return BOT_ACTION_DESIRE_HIGH, location
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:183") end; return BOT_ACTION_DESIRE_HIGH, location
 		end
 	end
 
@@ -187,13 +192,13 @@ local function ConsiderAbilityShizuhaEx(bot, abilityEx, ability05)
 			if IsValidEnemyHero(enemy) and bot:WasRecentlyDamagedByHero(enemy, 2.0) then
 				local location = enemy:GetExtrapolatedLocation(castPoint)
 				if IsLocationInCastRange(bot, location, castRange) then
-					return BOT_ACTION_DESIRE_HIGH, location
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:193") end; return BOT_ACTION_DESIRE_HIGH, location
 				end
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuhaEx", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuhaEx:199") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -222,7 +227,7 @@ end
 
 local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 	if not IsAbilityReady(ability) then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:228") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local castRange = ability:GetCastRange()
@@ -230,7 +235,7 @@ local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 	local radiusMax = ability:GetSpecialValueInt("radius_max")
 	local treeIds = bot:GetNearbyTrees(castRange + radiusBase)
 	if treeIds == nil or #treeIds == 0 then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:236") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local treeLocations = {}
@@ -241,7 +246,7 @@ local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 		end
 	end
 	if #treeLocations == 0 then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:247") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local enemies = CachedGetNearbyHeroes(bot, castRange + radiusMax, true, BOT_MODE_NONE)
@@ -250,7 +255,7 @@ local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 		target = GetPreferredEnemyHero(bot, enemies)
 	end
 	if target == nil then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:256") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local targetLocation = target:GetExtrapolatedLocation(ability:GetCastPoint())
@@ -292,17 +297,17 @@ local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 	end
 
 	if bestLocation == nil or bestTreeCount < 1 then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:298") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	if bestHeroCount >= 2 then
-		return BOT_ACTION_DESIRE_VERYHIGH, bestLocation
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:302") end; return BOT_ACTION_DESIRE_VERYHIGH, bestLocation
 	end
 
 	if IsDisabledTarget(target)
 	and J.GetLocationToLocationDistance(target:GetLocation(), bestLocation) <= radiusMax
 	then
-		return BOT_ACTION_DESIRE_HIGH, bestLocation
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:308") end; return BOT_ACTION_DESIRE_HIGH, bestLocation
 	end
 
 	local isRecentExSetup = lastExTreeLocation ~= nil
@@ -310,17 +315,17 @@ local function ConsiderAbilityShizuha05(bot, ability, preferredTarget)
 		and J.GetLocationToLocationDistance(lastExTreeLocation, bestLocation) <= radiusBase
 		and J.GetLocationToLocationDistance(target:GetLocation(), bestLocation) <= radiusMax
 	if isRecentExSetup then
-		return BOT_ACTION_DESIRE_HIGH, bestLocation
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:316") end; return BOT_ACTION_DESIRE_HIGH, bestLocation
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha05", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha05:319") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
 
 local function ConsiderAbilityShizuha04(bot, ability)
 	if not IsAbilityReady(ability) then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha04", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha04:326") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local castRange = ability:GetCastRange()
@@ -328,11 +333,11 @@ local function ConsiderAbilityShizuha04(bot, ability)
 	local castPoint = ability:GetCastPoint()
 	local enemies = CachedGetNearbyHeroes(bot, castRange + radius, true, BOT_MODE_NONE)
 
-	local heroAoE = CachedFindAoELocation(
-		bot, 61004, true, true, bot:GetLocation(), castRange, radius, castPoint, 0
+	local heroAoE = FindEnemyHeroAoELocation(
+		bot, 61004, bot:GetLocation(), castRange, radius, castPoint, 0, {filter = IsValidEnemyHero}
 	)
 	if heroAoE.count ~= nil and heroAoE.count >= 2 and heroAoE.targetloc ~= nil then
-		return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha04", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha04:338") end; return BOT_ACTION_DESIRE_VERYHIGH, heroAoE.targetloc
 	end
 
 	if IsCombatMode(bot) and bot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH then
@@ -340,7 +345,7 @@ local function ConsiderAbilityShizuha04(bot, ability)
 		if target ~= nil and IsDisabledTarget(target) then
 			local location = target:GetExtrapolatedLocation(castPoint)
 			if IsLocationInCastRange(bot, location, castRange) then
-				return BOT_ACTION_DESIRE_HIGH, location
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha04", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha04:346") end; return BOT_ACTION_DESIRE_HIGH, location
 			end
 		end
 	end
@@ -350,24 +355,24 @@ local function ConsiderAbilityShizuha04(bot, ability)
 			bot, 61005, true, false, bot:GetLocation(), castRange, radius, castPoint, 0
 		)
 		if creepAoE.count ~= nil and creepAoE.count >= 5 and creepAoE.targetloc ~= nil then
-			return BOT_ACTION_DESIRE_MODERATE, creepAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha04", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha04:356") end; return BOT_ACTION_DESIRE_MODERATE, creepAoE.targetloc
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha04", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha04:360") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
 
 local function ConsiderAbilityShizuha02(bot, ability)
 	if not IsAbilityReady(ability) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:367") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if bot:HasModifier("modifier_fountain_aura_buff")
 		or bot:HasModifier("modifier_fountain_invulnerability")
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:373") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local enemies = CachedGetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE)
@@ -375,7 +380,7 @@ local function ConsiderAbilityShizuha02(bot, ability)
 		or bot:WasRecentlyDamagedByAnyHero(4.0)
 		or bot:WasRecentlyDamagedByTower(3.0)
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:381") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local mode = bot:GetActiveMode()
@@ -384,7 +389,7 @@ local function ConsiderAbilityShizuha02(bot, ability)
 		or (mode == BOT_MODE_RETREAT and bot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH)
 		or J.Retreat.ShouldYield(bot, J.Retreat.HIGH)
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:390") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local missingHealth = bot:GetMaxHealth() - bot:GetHealth()
@@ -397,10 +402,10 @@ local function ConsiderAbilityShizuha02(bot, ability)
 	local shouldHeal = healthPercent < 0.80 and missingHealth >= healAmount * 0.50
 	local shouldRestoreMana = manaPercent < 0.70 and missingMana >= manaAmount * 0.50
 	if shouldHeal or shouldRestoreMana then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:403") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha02", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha02:406") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -410,7 +415,7 @@ local function ConsiderAbilityShizuha03(bot, ability)
 		or (ability.IsNull ~= nil and ability:IsNull())
 		or (ability.IsTrained ~= nil and not ability:IsTrained())
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha03", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha03:416") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local isEnabled = ability:GetAutoCastState()
@@ -423,9 +428,9 @@ local function ConsiderAbilityShizuha03(bot, ability)
 		local isFarming = mode == BOT_MODE_LANING or mode == BOT_MODE_FARM
 		local isAttackingBasicUnit = target ~= nil and not target:IsHero()
 		if manaPercent < 0.15 or isFarming or isAttackingBasicUnit then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha03", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha03:429") end; return BOT_ACTION_DESIRE_HIGH
 		end
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha03", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha03:431") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if IsCombatMode(bot)
@@ -433,15 +438,17 @@ local function ConsiderAbilityShizuha03(bot, ability)
 		and manaPercent >= 0.20
 		and bot:GetMana() >= manaCost * 3
 	then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha03", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha03:439") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityShizuha03", "ability_item_usage_lone_druid.lua:ConsiderAbilityShizuha03:442") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
 	if bot == nil then return end
 
@@ -456,42 +463,42 @@ function AbilityUsageThink()
 	if J.IsAbilityInChannelPhase(ability02) then return end
 	if not IsBotAwake(bot) or J.CanNotUseAction(bot) then return end
 
-	local desire, location = ConsiderAbilityShizuha01(bot, ability01)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuha01") end; local desire, location = ConsiderAbilityShizuha01(bot, ability01); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuha01") end
 	if desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbilityOnLocation(ability01, location)
+		bot:Action_UseAbilityOnLocation(ability01, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability01, "ability_item_usage_lone_druid.lua:AbilityUsageThink:464", "Action_UseAbilityOnLocation", location, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
-	desire, location = ConsiderAbilityShizuhaEx(bot, abilityEx, ability05)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuhaEx") end; desire, location = ConsiderAbilityShizuhaEx(bot, abilityEx, ability05); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuhaEx") end
 	if desire > BOT_ACTION_DESIRE_NONE then
 		-- 记录 EX 造树点，供下一次 Think 优先衔接 05。
 		lastExTreeLocation = location
 		lastExTreeTime = DotaTime()
-		bot:Action_UseAbilityOnLocation(abilityEx, location)
+		bot:Action_UseAbilityOnLocation(abilityEx, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilityEx, "ability_item_usage_lone_druid.lua:AbilityUsageThink:473", "Action_UseAbilityOnLocation", location, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
 	local nearbyEnemies = CachedGetNearbyHeroes(bot, 2500, true, BOT_MODE_NONE)
 	local preferredTarget = GetPreferredEnemyHero(bot, nearbyEnemies)
-	desire, location = ConsiderAbilityShizuha05(bot, ability05, preferredTarget)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuha05") end; desire, location = ConsiderAbilityShizuha05(bot, ability05, preferredTarget); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuha05") end
 	if desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbilityOnLocation(ability05, location)
+		bot:Action_UseAbilityOnLocation(ability05, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability05, "ability_item_usage_lone_druid.lua:AbilityUsageThink:481", "Action_UseAbilityOnLocation", location, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
-	desire, location = ConsiderAbilityShizuha04(bot, ability04)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuha04") end; desire, location = ConsiderAbilityShizuha04(bot, ability04); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuha04") end
 	if desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbilityOnLocation(ability04, location)
+		bot:Action_UseAbilityOnLocation(ability04, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability04, "ability_item_usage_lone_druid.lua:AbilityUsageThink:487", "Action_UseAbilityOnLocation", location, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
-	desire = ConsiderAbilityShizuha02(bot, ability02)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuha02") end; desire = ConsiderAbilityShizuha02(bot, ability02); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuha02") end
 	if desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbility(ability02)
+		bot:Action_UseAbility(ability02); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability02, "ability_item_usage_lone_druid.lua:AbilityUsageThink:493", "Action_UseAbility", nil, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
-	desire = ConsiderAbilityShizuha03(bot, ability03)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityShizuha03") end; desire = ConsiderAbilityShizuha03(bot, ability03); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_lone_druid.lua:AbilityUsageThink:desire", "ConsiderAbilityShizuha03") end
 	if desire > BOT_ACTION_DESIRE_NONE then
 		-- 15%/20% 双阈值避免低蓝边界反复切换法球。
 		ability03:ToggleAutoCast()
@@ -501,5 +508,7 @@ function AbilityUsageThink()
 	if TryUseHorseItems(bot) then return end
 
 	-- 中立物品置于末尾，确保其 action 不会被本次技能决策覆盖。
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end

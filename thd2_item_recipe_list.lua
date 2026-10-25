@@ -272,6 +272,12 @@ Item['item_cyclone'] = {
     "item_wind_lace",
     "item_recipe_cyclone"
 }
+-- 升级风杖完整配方；已有帽子的英雄路线只追加魔法书和卷轴。
+Item['item_wind_waker'] = {
+    'item_cyclone',
+    'item_gran_grimoire',
+    'item_recipe_wind_waker'
+}
 --破魔净灵札
 Item['item_pomojinlingli'] = {
     "item_eyunzhifu",

@@ -1,6 +1,8 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
+local Control = require(GetScriptDirectory() .. "/THDFuncLib/control_advice")
 local BotProfile = require(GetScriptDirectory() .. "/THDFuncLib/bot_profile")
 local SunnyUltimate = require(GetScriptDirectory() .. "/THDFuncLib/heroes/sunny/sunny_ultimate")
 local RoamInitiation = require(GetScriptDirectory() .. "/THDFuncLib/modes/roam/roam_initiation")
@@ -82,22 +84,22 @@ end
 local function ConsiderSunnyNeutralItems(bot)
 	if ShouldPreserveRetreatInvisibility(bot) then
 		-- 撤退隐身是当前最高价值的保命状态；中立主动装备会触发施法事件并使隐身提前结束。
-		return
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunnyNeutralItems", "ability_item_usage_rattletrap.lua:ConsiderSunnyNeutralItems:86") end; return
 	end
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 end
 
-local function IsStableHardControlled(target)
-	return target:IsStunned()
-		or target:IsHexed()
-		or GetModifiersTimeLeft(target, ModifierNamesStun) > 0.5
+local function ShouldDeferSunny02(target, ability)
+	-- 二技能在施法完成时生效；协调服务只筛选普通控制候选。
+	return Control.Evaluate(target, {
+		impactDelay = ability:GetCastPoint(), margin = 0.1,
+	}).decision ~= 'ALLOW'
 end
 
 local function FindEmergencySunny02Target(bot, ability)
 	if not IsCastable(ability) then return nil end
 	for _, enemy in pairs(CachedGetNearbyHeroes(bot, GetAbilityRadius(ability), true, BOT_MODE_NONE)) do
 		if IsVisibleRealEnemy(bot, enemy)
-		and not IsStableHardControlled(enemy)
 		and (enemy:IsChanneling() or IsTeleporting(enemy))
 		then
 			return enemy
@@ -111,7 +113,9 @@ local function UseTargetItem(bot, itemName, consider)
 	if item == nil or not item:IsFullyCastable() then return false end
 	local desire, target = consider(item)
 	if desire ~= nil and desire > BOT_ACTION_DESIRE_NONE and target ~= nil then
-		bot:Action_UseAbilityOnEntity(item, target)
+		if itemName=='item_qijizhixing' or itemName=='item_tuzhushen' then
+			if not UseRescueItem(bot,item,target) then return false end
+		else bot:Action_UseAbilityOnEntity(item,target) end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_rattletrap.lua:UseTargetItem:115", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 		MarkAction(bot)
 		return true
 	end
@@ -123,7 +127,7 @@ local function UseNoTargetItem(bot, itemName, consider)
 	if item == nil or not item:IsFullyCastable() then return false end
 	local desire = consider(item)
 	if desire ~= nil and desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbility(item)
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_rattletrap.lua:UseNoTargetItem:127", "Action_UseAbility", nil, nil, nil) end) end
 		MarkAction(bot)
 		return true
 	end
@@ -131,37 +135,37 @@ local function UseNoTargetItem(bot, itemName, consider)
 end
 
 local function ConsiderFlowerUmbrella(bot, item)
-	if not item:IsFullyCastable() then return BOT_ACTION_DESIRE_NONE end
+	if not item:IsFullyCastable() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderFlowerUmbrella", "ability_item_usage_rattletrap.lua:ConsiderFlowerUmbrella:135") end; return BOT_ACTION_DESIRE_NONE end
 	local enemies = CachedGetNearbyHeroes(bot, 1000, true, BOT_MODE_NONE)
 	local allies = CachedGetNearbyHeroes(bot, 1000, false, BOT_MODE_NONE)
 	if #enemies >= 2 and (#allies >= 2 or J.IsInTeamFight(bot, 1200)) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderFlowerUmbrella", "ability_item_usage_rattletrap.lua:ConsiderFlowerUmbrella:139") end; return BOT_ACTION_DESIRE_HIGH
 	end
 	if #enemies >= 1 and bot:WasRecentlyDamagedByAnyHero(2.5) and #allies >= 1 then
-		return BOT_ACTION_DESIRE_MODERATE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderFlowerUmbrella", "ability_item_usage_rattletrap.lua:ConsiderFlowerUmbrella:142") end; return BOT_ACTION_DESIRE_MODERATE
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderFlowerUmbrella", "ability_item_usage_rattletrap.lua:ConsiderFlowerUmbrella:144") end; return BOT_ACTION_DESIRE_NONE
 end
 
 local function ConsiderTrinity(bot, item)
-	if not item:IsFullyCastable() then return BOT_ACTION_DESIRE_NONE end
-	local sharedDesire = ConsiderItemShield(item)
+	if not item:IsFullyCastable() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTrinity", "ability_item_usage_rattletrap.lua:ConsiderTrinity:148") end; return BOT_ACTION_DESIRE_NONE end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemShield") end; local sharedDesire = ConsiderItemShield(item); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_rattletrap.lua:ConsiderTrinity:sharedDesire", "ConsiderItemShield") end
 	if sharedDesire ~= nil and sharedDesire > BOT_ACTION_DESIRE_NONE then
-		return sharedDesire
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTrinity", "ability_item_usage_rattletrap.lua:ConsiderTrinity:151") end; return sharedDesire
 	end
 
 	local enemies = CachedGetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE)
 	if #enemies >= 2 and J.IsInTeamFight(bot, 1200) then
 		-- 三位一体只有 6 秒持续时间；团战已经形成时预开，利用护盾和状态抗性覆盖第一轮控制。
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTrinity", "ability_item_usage_rattletrap.lua:ConsiderTrinity:157") end; return BOT_ACTION_DESIRE_HIGH
 	end
 	if #enemies >= 1
 	and bot:WasRecentlyDamagedByAnyHero(2.0)
 	and J.GetHP(bot) < 0.75
 	then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTrinity", "ability_item_usage_rattletrap.lua:ConsiderTrinity:163") end; return BOT_ACTION_DESIRE_HIGH
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTrinity", "ability_item_usage_rattletrap.lua:ConsiderTrinity:165") end; return BOT_ACTION_DESIRE_NONE
 end
 
 local function TryUseActiveItems(bot, profile)
@@ -196,13 +200,13 @@ function MyItemUsageThink()
 end
 
 local function ConsiderSunny01(bot, ability, ability02)
-	if not IsCastable(ability) or bot:HasModifier(SUNNY01_MODIFIER) then return false end
+	if not IsCastable(ability) or bot:HasModifier(SUNNY01_MODIFIER) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:200") end; return false end
 	local enemies = CachedGetNearbyHeroes(bot, 900, true, BOT_MODE_NONE)
 	if J.IsSeriouslyRetreating(bot)
 	and #enemies > 0
 	and (bot:WasRecentlyDamagedByAnyHero(3.0) or J.GetHP(bot) < 0.42)
 	then
-		return true
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:206") end; return true
 	end
 
 	local target = J.GetProperTarget(bot)
@@ -214,14 +218,14 @@ local function ConsiderSunny01(bot, ability, ability02)
 		or ability02 == nil
 		or (not ability02:IsFullyCastable() and ability02:GetCooldownTimeRemaining() > 3.0)
 		then
-			return false
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:218") end; return false
 		end
 	end
 	local distance = GetUnitToUnitDistance(bot, target)
 	local stunRadius = GetAbilityRadius(ability02)
-	if distance <= stunRadius + 75 or distance > 900 or J.GetHP(bot) < 0.55 then return false end
-	if #bot:GetNearbyTowers(800, true) > 0 then return false end
-	return isLaningPressure or J.WeAreStronger(bot, 900)
+	if distance <= stunRadius + 75 or distance > 900 or J.GetHP(bot) < 0.55 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:223") end; return false end
+	if #bot:GetNearbyTowers(800, true) > 0 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:224") end; return false end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny01", "ability_item_usage_rattletrap.lua:ConsiderSunny01:225") end; return isLaningPressure or J.WeAreStronger(bot, 900)
 end
 
 local function GetSunny02Damage(bot, ability)
@@ -231,34 +235,35 @@ local function GetSunny02Damage(bot, ability)
 end
 
 local function ConsiderSunny02(bot, ability)
-	if not IsCastable(ability) then return false end
+	if not IsCastable(ability) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:235") end; return false end
 	local enemies = CachedGetNearbyHeroes(bot, GetAbilityRadius(ability), true, BOT_MODE_NONE)
 	local validEnemies = {}
 	for _, enemy in pairs(enemies) do
-		if IsVisibleRealEnemy(bot, enemy) and not IsStableHardControlled(enemy) then
-			table.insert(validEnemies, enemy)
+		if IsVisibleRealEnemy(bot, enemy) then
+			-- 击杀判断仍归英雄所有，不因目标已有控制而失去伤害窗口。
 			if J.CanKillTarget(enemy, GetSunny02Damage(bot, ability), DAMAGE_TYPE_MAGICAL) then
-				return true
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:242") end; return true
 			end
+			if not ShouldDeferSunny02(enemy, ability) then table.insert(validEnemies, enemy) end
 		end
 	end
-	if #validEnemies == 0 then return false end
+	if #validEnemies == 0 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:247") end; return false end
 
 	if J.IsRetreating(bot)
 	and bot:WasRecentlyDamagedByAnyHero(3.0)
 	then
-		return true
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:252") end; return true
 	end
 	if IsLaningPressureWindow(bot)
 	and J.GetHP(bot) >= 0.45
 	and #bot:GetNearbyTowers(750, true) == 0
 	then
 		-- 桑尼技能无蓝耗，敌人进入实际半径后直接用二技能换血并制造补刀压力。
-		return true
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:259") end; return true
 	end
-	if #validEnemies >= 2 and J.IsInTeamFight(bot, 1200) then return true end
+	if #validEnemies >= 2 and J.IsInTeamFight(bot, 1200) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:261") end; return true end
 	local target = J.GetProperTarget(bot)
-	return J.IsGoingOnSomeone(bot) and IsVisibleRealEnemy(bot, target)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny02", "ability_item_usage_rattletrap.lua:ConsiderSunny02:263") end; return J.IsGoingOnSomeone(bot) and IsVisibleRealEnemy(bot, target)
 		and GetUnitToUnitDistance(bot, target) <= GetAbilityRadius(ability)
 end
 
@@ -276,7 +281,7 @@ local function GetSunny03Damage(bot, ability)
 end
 
 local function ConsiderSunny03(bot, ability, ability02, profile)
-	if not IsCastable(ability) or ShouldPreserveInvisibility(bot, ability02) then return nil end
+	if not IsCastable(ability) or ShouldPreserveInvisibility(bot, ability02) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny03", "ability_item_usage_rattletrap.lua:ConsiderSunny03:281") end; return nil end
 	local castRange = ability:GetCastRange()
 	local enemies = CachedGetNearbyHeroes(bot, castRange, true, BOT_MODE_NONE)
 	local properTarget = J.GetProperTarget(bot)
@@ -304,7 +309,7 @@ local function ConsiderSunny03(bot, ability, ability02, profile)
 			end
 		end
 	end
-	return bestKill or currentTarget or bestLanePressure or bestPressure
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny03", "ability_item_usage_rattletrap.lua:ConsiderSunny03:309") end; return bestKill or currentTarget or bestLanePressure or bestPressure
 end
 
 local function HasAlliedSupport(bot, target)
@@ -321,14 +326,14 @@ local function HasAlliedSupport(bot, target)
 end
 
 local function ConsiderSunny04(bot, ability, profile)
-	if not IsCastable(ability) or J.IsRetreating(bot) then return nil, nil end
+	if not IsCastable(ability) or J.IsRetreating(bot) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny04", "ability_item_usage_rattletrap.lua:ConsiderSunny04:326") end; return nil, nil end
 	local enemies = CachedGetNearbyHeroes(bot, 1200, true, BOT_MODE_NONE)
 	local properTarget = J.GetProperTarget(bot)
 	local valid = {}
 	for _, enemy in pairs(enemies) do
 		if IsVisibleRealEnemy(bot, enemy) then table.insert(valid, enemy) end
 	end
-	if #valid == 0 then return nil, nil end
+	if #valid == 0 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny04", "ability_item_usage_rattletrap.lua:ConsiderSunny04:333") end; return nil, nil end
 
 	local target = nil
 	if IsVisibleRealEnemy(bot, properTarget) and GetUnitToUnitDistance(bot, properTarget) <= 1200 then
@@ -346,25 +351,25 @@ local function ConsiderSunny04(bot, ability, profile)
 		local killWindow = J.CanKillTarget(target, damage * (1 + bot:GetSpellAmp()), DAMAGE_TYPE_MAGICAL)
 		local alliedSupport = HasAlliedSupport(bot, target)
 		local teamFight = #valid >= 2 and (J.IsInTeamFight(bot, 1200) or alliedSupport)
-		if not teamFight and not alliedSupport and not killWindow then return nil, nil end
+		if not teamFight and not alliedSupport and not killWindow then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny04", "ability_item_usage_rattletrap.lua:ConsiderSunny04:351") end; return nil, nil end
 	else
 		if #valid < 2 and not (J.IsGoingOnSomeone(bot) and target == properTarget and J.WeAreStronger(bot, 1200)) then
-			return nil, nil
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny04", "ability_item_usage_rattletrap.lua:ConsiderSunny04:354") end; return nil, nil
 		end
 	end
-	return target, #valid >= 2 and "teamfight" or "engage"
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny04", "ability_item_usage_rattletrap.lua:ConsiderSunny04:357") end; return target, #valid >= 2 and "teamfight" or "engage"
 end
 
 local function ConsiderSunny05(bot, ability, profile)
-	if ability == nil or ability:IsHidden() or not ability:IsFullyCastable() then return nil end
+	if ability == nil or ability:IsHidden() or not ability:IsFullyCastable() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:361") end; return nil end
 	if bot:HasModifier("modifier_fountain_aura_buff") or bot:HasModifier("modifier_fountain_invulnerability") then
-		return nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:363") end; return nil
 	end
-	if J.IsRetreating(bot) then return nil end
+	if J.IsRetreating(bot) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:365") end; return nil end
 
 	if profile == BotProfile.FRONTLINE then
 		-- 前排路线在万宝槌解锁后常态复制自己，让幻象持续携带火凤凰之翼的灼烧。
-		return bot
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:369") end; return bot
 	end
 
 	local enemies = CachedGetNearbyHeroes(bot, 1000, true, BOT_MODE_NONE)
@@ -383,12 +388,14 @@ local function ConsiderSunny05(bot, ability, profile)
 			end
 		end
 	end
-	if bestAlly ~= nil then return bestAlly end
-	if J.IsInTeamFight(bot, 1200) or J.IsPushing(bot) then return bot end
-	return nil
+	if bestAlly ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:388") end; return bestAlly end
+	if J.IsInTeamFight(bot, 1200) or J.IsPushing(bot) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:389") end; return bot end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSunny05", "ability_item_usage_rattletrap.lua:ConsiderSunny05:390") end; return nil
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	if not IsBotAwake() then return end
 	local bot = GetBot()
 	if SunnyUltimate.IsActive(bot) or J.CanNotUseAction(bot) or WasActionJustIssued(bot) then return end
@@ -412,7 +419,7 @@ function AbilityUsageThink()
 			and IsVisibleRealEnemy(bot, target)
 			and GetUnitToUnitDistance(bot, target) <= castRange
 		then
-			bot:Action_UseAbility(ability02)
+			bot:Action_UseAbility(ability02); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability02, "ability_item_usage_rattletrap.lua:AbilityUsageThink:417", "Action_UseAbility", nil, nil, nil) end) end
 			RoamInitiation.MarkIssued(bot, ability02:GetName(), target)
 			return
 		end
@@ -420,7 +427,7 @@ function AbilityUsageThink()
 	end
 
 	if not bot:IsSilenced() and FindEmergencySunny02Target(bot, ability02) ~= nil then
-		bot:Action_UseAbility(ability02)
+		bot:Action_UseAbility(ability02); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability02, "ability_item_usage_rattletrap.lua:AbilityUsageThink:425", "Action_UseAbility", nil, nil, nil) end) end
 		return
 	end
 	if TryUseActiveItems(bot, profile) then return end
@@ -429,41 +436,43 @@ function AbilityUsageThink()
 		return
 	end
 
-	local ultimateTarget, reason = ConsiderSunny04(bot, ability04, profile)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderSunny04") end; local ultimateTarget, reason = ConsiderSunny04(bot, ability04, profile); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_rattletrap.lua:AbilityUsageThink:ultimateTarget", "ConsiderSunny04") end
 	if ultimateTarget ~= nil then
 		if not bot:IsFacingLocation(ultimateTarget:GetLocation(), 18) then
 			Actions.Move(bot, ultimateTarget:GetLocation(),10)
 			return
 		end
 		SunnyUltimate.BeginCast(bot, ultimateTarget, reason)
-		bot:Action_UseAbility(ability04)
+		bot:Action_UseAbility(ability04); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability04, "ability_item_usage_rattletrap.lua:AbilityUsageThink:441", "Action_UseAbility", nil, "ability_item_usage_rattletrap.lua:AbilityUsageThink:ultimateTarget", nil) end) end
 		return
 	end
 
 	if ConsiderSunny02(bot, ability02) then
-		bot:Action_UseAbility(ability02)
+		bot:Action_UseAbility(ability02); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability02, "ability_item_usage_rattletrap.lua:AbilityUsageThink:446", "Action_UseAbility", nil, nil, nil) end) end
 		return
 	end
 
-	local sunny03Target = ConsiderSunny03(bot, ability03, ability02, profile)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderSunny03") end; local sunny03Target = ConsiderSunny03(bot, ability03, ability02, profile); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_rattletrap.lua:AbilityUsageThink:sunny03Target", "ConsiderSunny03") end
 	if sunny03Target ~= nil then
-		bot:Action_UseAbilityOnEntity(ability03, sunny03Target)
+		bot:Action_UseAbilityOnEntity(ability03, sunny03Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability03, "ability_item_usage_rattletrap.lua:AbilityUsageThink:452", "Action_UseAbilityOnEntity", sunny03Target, "ability_item_usage_rattletrap.lua:AbilityUsageThink:sunny03Target", nil) end) end
 		return
 	end
 
 	if ConsiderSunny01(bot, ability01, ability02) then
-		bot:Action_UseAbility(ability01)
+		bot:Action_UseAbility(ability01); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability01, "ability_item_usage_rattletrap.lua:AbilityUsageThink:457", "Action_UseAbility", nil, nil, nil) end) end
 		return
 	end
 
-	local sunny05Target = ConsiderSunny05(bot, ability05, profile)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderSunny05") end; local sunny05Target = ConsiderSunny05(bot, ability05, profile); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_rattletrap.lua:AbilityUsageThink:sunny05Target", "ConsiderSunny05") end
 	if sunny05Target ~= nil then
-		bot:Action_UseAbilityOnEntity(ability05, sunny05Target)
+		bot:Action_UseAbilityOnEntity(ability05, sunny05Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability05, "ability_item_usage_rattletrap.lua:AbilityUsageThink:463", "Action_UseAbilityOnEntity", sunny05Target, "ability_item_usage_rattletrap.lua:AbilityUsageThink:sunny05Target", nil) end) end
 		return
 	end
 
 	-- 中立装备固定在本轮末尾，避免它覆盖更高优先级的救人、打断或技能动作。
 	ConsiderSunnyNeutralItems(bot)
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------

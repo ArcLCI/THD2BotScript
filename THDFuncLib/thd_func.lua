@@ -1,4 +1,6 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = {}
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local ActionIntent = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 
 local RadiantFountain = Vector( -6619, -6336, 384 )
@@ -297,7 +299,7 @@ function J.QueueUseAbilityThrottled(bot, actionName, ability, interval)
 	local abilityName = ability.GetName ~= nil and ability:GetName() or tostring(ability)
 	if J.ShouldThrottleAction(bot, actionName or 'queue_ability', abilityName, interval or 0.4) then return false end
 	IncrementActionPressure(bot, 'ActionQueue_UseAbility')
-	bot:ActionQueue_UseAbility(ability)
+	bot:ActionQueue_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/thd_func.lua:J.QueueUseAbilityThrottled:300", "ActionQueue_UseAbility", nil, nil, nil) end) end
 	return true
 end
 
@@ -307,7 +309,7 @@ function J.QueueUseAbilityOnEntityThrottled(bot, actionName, ability, target, in
 	local targetKey = abilityName .. ':' .. GetUnitActionKey(target)
 	if J.ShouldThrottleAction(bot, actionName or 'queue_ability_entity', targetKey, interval or 0.4) then return false end
 	IncrementActionPressure(bot, 'ActionQueue_UseAbilityOnEntity')
-	bot:ActionQueue_UseAbilityOnEntity(ability, target)
+	bot:ActionQueue_UseAbilityOnEntity(ability, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/thd_func.lua:J.QueueUseAbilityOnEntityThrottled:310", "ActionQueue_UseAbilityOnEntity", target, nil, nil) end) end
 	return true
 end
 
@@ -317,7 +319,7 @@ function J.QueueUseAbilityOnLocationThrottled(bot, actionName, ability, vLoc, in
 	local targetKey = abilityName .. ':' .. GetLocationActionKey(vLoc, distance or 120)
 	if J.ShouldThrottleAction(bot, actionName or 'queue_ability_location', targetKey, interval or 0.4) then return false end
 	IncrementActionPressure(bot, 'ActionQueue_UseAbilityOnLocation')
-	bot:ActionQueue_UseAbilityOnLocation(ability, vLoc)
+	bot:ActionQueue_UseAbilityOnLocation(ability, vLoc); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/thd_func.lua:J.QueueUseAbilityOnLocationThrottled:320", "ActionQueue_UseAbilityOnLocation", vLoc, nil, nil) end) end
 	return true
 end
 
@@ -336,7 +338,7 @@ function J.QueueUseAbilityOnTreeThrottled(bot, actionName, ability, treeId, inte
 	local targetKey = abilityName .. ':tree:' .. tostring(treeId)
 	if J.ShouldThrottleAction(bot, actionName or 'queue_ability_tree', targetKey, interval or 0.6) then return false end
 	IncrementActionPressure(bot, 'ActionQueue_UseAbilityOnTree')
-	bot:ActionQueue_UseAbilityOnTree(ability, treeId)
+	bot:ActionQueue_UseAbilityOnTree(ability, treeId); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/thd_func.lua:J.QueueUseAbilityOnTreeThrottled:339", "ActionQueue_UseAbilityOnTree", treeId, nil, nil) end) end
 	return true
 end
 
@@ -1296,60 +1298,9 @@ function J.CanBeAttacked( unit )
 			and not unit:HasModifier("modifier_fountain_glyph")
 end
 
-function J.IsSuspiciousIllusion( npcTarget )
-	if npcTarget == nil or npcTarget:IsNull() then return false end
-	if npcTarget.is_suspicious_illusion ~= nil then
-		return npcTarget.is_suspicious_illusion
-	end
-	if not npcTarget:CanBeSeen() then
-		npcTarget.is_suspicious_illusion = false
-		return false
-	end
-
-	if npcTarget:CanBeSeen() and (
-		not npcTarget:IsHero()
-		or npcTarget:IsCastingAbility()
-		or npcTarget:IsUsingAbility()
-		or npcTarget:IsChanneling()
-	)
-
-	then
-		npcTarget.is_suspicious_illusion = false
-		return false
-	end
-
-	local bot = GetBot()
-
-	if npcTarget:GetTeam() == bot:GetTeam()
-	then
-		npcTarget.is_suspicious_illusion = npcTarget:IsIllusion()
-		return npcTarget.is_suspicious_illusion
-	elseif npcTarget:GetTeam() == GetOpposingTeam()
-	then
-
-		if npcTarget:HasModifier( 'modifier_illusion' )
-		then
-			npcTarget.is_suspicious_illusion = true
-			return true
-		end
-
-		local tID = npcTarget:GetPlayerID()
-
-		if not IsHeroAlive( tID )
-		then
-			npcTarget.is_suspicious_illusion = true
-			return true
-		end
-
-		if GetHeroLevel( tID ) > npcTarget:GetLevel()
-		then
-			npcTarget.is_suspicious_illusion = true
-			return true
-		end
-	end
-
-	npcTarget.is_suspicious_illusion = false
-	return false
+function J.IsSuspiciousIllusion(npcTarget)
+	-- 与技能/物品同用公开观察，不再读取单位上的永久真假缓存。
+	return Illusion.IsSuspected(npcTarget)
 end
 
 function J.CanCastAbilityOnTarget( npcTarget, bIgnoreMagicImmune )

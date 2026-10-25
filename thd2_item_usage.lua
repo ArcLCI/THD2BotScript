@@ -1,7 +1,21 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Timer = require(GetScriptDirectory()..'/thd2_timer')
 local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
+local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
+local HeroAoE = require(GetScriptDirectory()..'/THDFuncLib/hero_aoe')
+local MotionPrediction = require(GetScriptDirectory()..'/THDFuncLib/movement_prediction')
+local ItemCounterplay = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay')
+local CounterplayTrace = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_trace')
+
+local NativeRetreatTPEntry
+-- 独立的原生 TP 准入回调；不注册 ItemUsageThink，不覆盖英雄原有技能/物品入口。
+function THD_NativeRetreatTP(request)
+	NativeRetreatTPEntry = NativeRetreatTPEntry or require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/native_retreat_tp_entry')
+	return NativeRetreatTPEntry.Think(GetBot(), request)
+end
 
 -- 专用逐帧英雄通过已加载的共享入口上报节奏，避免各英雄重复持有 Scheduler 依赖。
 function ObserveAbilityUsageTask(bot, taskName, configuredInterval)
@@ -112,79 +126,12 @@ function SafeCanBeSeen(unit)
 	return ok and result == true
 end
 
-local FALLEN_SKY_ENEMY_EXCLUSION_RADIUS = 50
-local FALLEN_SKY_SAFE_ENEMY_DISTANCE = 55
-local FALLEN_SKY_SAFE_LOCATION_SAMPLES = 36
-
-local function IsFallenSkySafeCastLocation(npcBot, vLocation, tEnemies, nCastRange)
-	if GetUnitToLocationDistance(npcBot, vLocation) > nCastRange then return false end
-	for _, npcEnemy in pairs(tEnemies) do
-		if npcEnemy ~= nil
-		and GetUnitToLocationDistance(npcEnemy, vLocation) <= FALLEN_SKY_ENEMY_EXCLUSION_RADIUS
-		then
-			return false
-		end
-	end
-	return true
-end
-
 local function GetFallenSkySafeCastLocation(npcBot, vPreferredLocation, tEnemies, nCastRange)
-	if IsFallenSkySafeCastLocation(npcBot, vPreferredLocation, tEnemies, nCastRange) then
+	-- 空中碰撞交给原生修复；直接采用目标或AOE落点，后续仍检查通行与战斗风险。
+	if vPreferredLocation ~= nil
+	and GetUnitToLocationDistance(npcBot, vPreferredLocation) <= nCastRange then
 		return vPreferredLocation
 	end
-
-	local vBestLocation = nil
-	local nBestDistance = math.huge
-	for _, npcEnemy in pairs(tEnemies) do
-		if npcEnemy ~= nil
-		and GetUnitToLocationDistance(npcEnemy, vPreferredLocation) <= FALLEN_SKY_ENEMY_EXCLUSION_RADIUS
-		then
-			local vEnemyLocation = npcEnemy:GetLocation()
-			for sample = 0, FALLEN_SKY_SAFE_LOCATION_SAMPLES - 1 do
-				local angle = sample * 2 * math.pi / FALLEN_SKY_SAFE_LOCATION_SAMPLES
-				local vCandidate = vEnemyLocation
-					+ Vector(math.cos(angle), math.sin(angle), 0) * FALLEN_SKY_SAFE_ENEMY_DISTANCE
-				if IsFallenSkySafeCastLocation(npcBot, vCandidate, tEnemies, nCastRange) then
-					local nDistance = math.sqrt(
-						(vCandidate.x - vPreferredLocation.x) * (vCandidate.x - vPreferredLocation.x)
-						+ (vCandidate.y - vPreferredLocation.y) * (vCandidate.y - vPreferredLocation.y)
-					)
-					if nDistance < nBestDistance then
-						vBestLocation = vCandidate
-						nBestDistance = nDistance
-					end
-				end
-			end
-		end
-	end
-
-	if vBestLocation ~= nil then
-		return vBestLocation
-	end
-
-	for nRadius = FALLEN_SKY_SAFE_ENEMY_DISTANCE, math.min(nCastRange, 400), 5 do
-		for sample = 0, FALLEN_SKY_SAFE_LOCATION_SAMPLES - 1 do
-			local angle = sample * 2 * math.pi / FALLEN_SKY_SAFE_LOCATION_SAMPLES
-			local vCandidate = vPreferredLocation
-				+ Vector(math.cos(angle), math.sin(angle), 0) * nRadius
-			if IsFallenSkySafeCastLocation(npcBot, vCandidate, tEnemies, nCastRange) then
-				return vCandidate
-			end
-		end
-	end
-
-	local vBotLocation = npcBot:GetLocation()
-	for nRadius = 0, nCastRange, 25 do
-		for sample = 0, FALLEN_SKY_SAFE_LOCATION_SAMPLES - 1 do
-			local angle = sample * 2 * math.pi / FALLEN_SKY_SAFE_LOCATION_SAMPLES
-			local vCandidate = vBotLocation
-				+ Vector(math.cos(angle), math.sin(angle), 0) * nRadius
-			if IsFallenSkySafeCastLocation(npcBot, vCandidate, tEnemies, nCastRange) then
-				return vCandidate
-			end
-		end
-	end
-
 	return nil
 end
 
@@ -289,8 +236,7 @@ local function RandomChoose( tTargets, vBaseLocation, nMaxDistanceFromBase, nRad
 
 end
 
-local LastFindAoEDotaTime = {}
-local LastFindAoEResult = {}
+local LastFindAoE = setmetatable({}, {__mode = 'k'})
 
 --max for 200ms
 local CacheAliveLimitNormal = 0.1
@@ -323,46 +269,27 @@ function CachedFindAoELocation( bot, nTag, bEnemies, bHeroes, vBaseLocation, nMa
 	--if nMaxDistanceFromBase > 1500 and nMaxDistanceFromBase < 3000 then nMaxDistanceFromBase = 1500 end
 	--if nRadius > 500 then nRadius = 500 end
 
-	local botPlayerId = -1
-	if bot == nil or bot.GetPlayerID == nil then
-		return {}
-	end
-	local okPlayerId, playerId = pcall(function() return bot:GetPlayerID() end)
-	if not okPlayerId or playerId == nil then
-		return {}
-	end
-	botPlayerId = playerId
-
-	local tag = botPlayerId*65536 + nTag
-
-	if LastFindAoEDotaTime[tag] == nil then
-		LastFindAoEDotaTime[tag] = -6000
-		LastFindAoEResult[tag] = {}
-	end
-
-	-- Update 
-	if DotaTime()-LastFindAoEDotaTime[tag] > CacheAliveLimit then
-		LastFindAoEDotaTime[tag] = DotaTime()
-		local tmp = {}
-		if fTimeInFuture > 0 or not bHeroes or RandomInt( 1, 100 ) < 7 then
-			tmp = bot:FindAoELocation(bEnemies, bHeroes, vBaseLocation, nMaxDistanceFromBase, nRadius, fTimeInFuture, nMaxHealth)
-		elseif bEnemies then
-			tmp = RandomChoose( GetUnitList(UNIT_LIST_ENEMY_HEROES), vBaseLocation, nMaxDistanceFromBase, nRadius, nMaxHealth)
+	if bot == nil or vBaseLocation == nil then return {count = 0, targetloc = vBaseLocation} end
+	-- 每个实体/tag 仅保存最后一次完整查询，浮点范围/位置/敌我开关互不串用。
+	local query = table.concat({tostring(GetTeam()), tostring(bEnemies), tostring(bHeroes),
+		tostring(vBaseLocation.x), tostring(vBaseLocation.y), tostring(vBaseLocation.z),
+		tostring(nMaxDistanceFromBase), tostring(nRadius), tostring(fTimeInFuture), tostring(nMaxHealth)}, ':')
+	local cache = LastFindAoE[bot]
+	if not cache then cache = {}; LastFindAoE[bot] = cache end
+	local now, saved = GameTime(), cache[nTag]
+	if not saved or saved.query ~= query or now < saved.at or now - saved.at > CacheAliveLimit then
+		local result
+		if fTimeInFuture > 0 or not bHeroes or RandomInt(1, 100) < 7 then
+			result = bot:FindAoELocation(bEnemies, bHeroes, vBaseLocation, nMaxDistanceFromBase, nRadius, fTimeInFuture, nMaxHealth)
 		else
-			tmp = RandomChoose( GetUnitList(UNIT_LIST_ALLIED_HEROES), vBaseLocation, nMaxDistanceFromBase, nRadius, nMaxHealth)
+			result = RandomChoose(GetUnitList(bEnemies and UNIT_LIST_ENEMY_HEROES or UNIT_LIST_ALLIED_HEROES),
+				vBaseLocation, nMaxDistanceFromBase, nRadius, nMaxHealth)
 		end
-
-		if tmp == nil then tmp = {} end
-		LastFindAoEResult[tag] = {}
-		for _,v in pairs( tmp )
-		do
-			LastFindAoEResult[tag][_] = v
-		end
+		saved = {query = query, at = now, count = result and result.count or 0,
+			point = result and result.targetloc or vBaseLocation}
+		cache[nTag] = saved
 	end
-
-	--time_sum = time_sum + RealTime() - st
-
-	return LastFindAoEResult[tag]
+	return {count = saved.count, targetloc = saved.point}
 
 end
 
@@ -470,21 +397,36 @@ end
 
 local SharedLotus,SharedActions
 local function SharedResourceItems(bot)
+	MotionPrediction.Pump(bot) -- 保护窗口内只观察已登记目标，不提交动作。
+	pcall(CounterplayTrace.Pump,bot,'shared_resources')
+	-- 新通用对策物品的短发单窗口与英雄/中立入口共用，防止同帧覆盖。
+	if bot and DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return true end
 	SharedActions=SharedActions or require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+	if SharedActions.LarvaProtected(bot) then return true end
+	if SharedActions.MedicineProtected(bot) then return true end
+	-- 幽幽子准备、跳跃确认与R之间禁止共享物品插单。
+	if SharedActions.HinaProtected(bot) then return true end
+	if SharedActions.YuyukoProtected(bot) then return true end
+	-- 大妖精的已发单窗口同样覆盖独立资源/中立入口，不锁住隐身输出期。
+	if SharedActions.DaiyouseiProtected(bot) then return true end
 	-- 爆发确认由专属流程推进，共享物品在整段准备期不能插单。
 	if SharedActions.TeiBurstProtected(bot) or SharedActions.TeiEngagementProtected(bot) then return true end
 	if SharedActions.RunePickupProtected(bot) then return true end
 	SharedLotus=SharedLotus or require(GetScriptDirectory()..'/THDFuncLib/modes/shared/map_resource_items')
-	return SharedLotus.SharedThink(bot)
+	local consumed=SharedLotus.SharedThink(bot)
+	if consumed then bot.THD_CounterplayTailBlockAt=DotaTime() end
+	return consumed
 end
 function ConsiderSharedResourceItems(bot)
-	return SharedResourceItems(bot or GetBot())
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSharedResourceItems", "thd2_item_usage.lua:ConsiderSharedResourceItems:482") end; return SharedResourceItems(bot or GetBot())
 end
 -- Can this bot do anything now?
 function IsBotAwake( bot )
 
 	if bot == nil then bot = GetBot() end
 	if bot == nil then return false end
+	MotionPrediction.Pump(bot) -- 先观察再走原有决策限频，近期轨迹不被 0.25 秒门槛截断。
+	pcall(CounterplayTrace.Pump,bot,'hero_awake')
 	local mokou = bot.THD_MokouAction
 	if bot:GetUnitName() == 'npc_dota_hero_chaos_knight' and
 		((mokou ~= nil and DotaTime() <= mokou.expires) or bot:HasModifier('modifier_phenx_egg_caster')
@@ -648,6 +590,7 @@ function GetModifierTimeLeft( Target, ModifierName )
 end
 
 function GetModifiersTimeLeft( Target, ModifierNames )
+	local longest = 0.0
 	for _,ModifierName in pairs( ModifierNames )
 	do
 		if SafeHasModifier(Target, ModifierName) then
@@ -655,10 +598,19 @@ function GetModifiersTimeLeft( Target, ModifierNames )
 				local mf_index = Target:GetModifierByName( ModifierName )
 				return Target:GetModifierRemainingDuration( mf_index )
 			end)
-			if ok and duration ~= nil then return duration end
+			-- 保留原列表含义，同类多个状态只取最长剩余时间。
+			if ok and type(duration) == 'number' then longest = math.max(longest, duration) end
 		end
 	end
-	return 0.0
+	return longest
+end
+
+local function ShouldChainItemControl(target, ability, dimension, margin)
+	-- 只给普通控制分支建议；撤退入口和实际施法入口仍由原调用方持有。
+	local advice = Control.Evaluate(target, {
+		ability = ability, dimension = dimension, impactDelay = ability:GetCastPoint(), margin = margin,
+	})
+	return advice.decision == 'ALLOW'
 end
 
 function IsTeleporting( Target )
@@ -764,9 +716,25 @@ function CanCastStunOnTarget( npcTarget )
 	return IsValidCastTarget(npcTarget, false, true)
 end
 
-function IsPossibleIllusion( npcTarget )
-	return SafeHasModifier(npcTarget, "modifier_flandre01_illusion_model")
-	or SafeHasModifier(npcTarget, "modifier_illusion")
+function IsPossibleIllusion(npcTarget)
+	return Illusion.IsSuspected(npcTarget)
+end
+
+function IsEnemyHeroCandidate(npcTarget, bot)
+	return Illusion.IsEnemyHeroCandidate(bot or GetBot(), npcTarget)
+end
+
+function GetEnemyHeroCandidates(bot, units)
+	return Illusion.FilterEnemies(bot, units)
+end
+
+-- 只在英雄进攻分支使用；清兵/清幻象和救命分支继续使用原来的查询。
+function FindEnemyHeroAoELocation(bot, tag, origin, range, radius, delay, maxHealth, options)
+	return HeroAoE.Find(bot, tag, origin, range, radius, delay, maxHealth, options)
+end
+
+function CountEnemyHeroCandidatesAtLocation(bot, center, radius, delay, options)
+	return HeroAoE.Count(bot, center, radius, delay, options)
 end
 
 function IsSpellVulnerable( npcTarget )
@@ -776,14 +744,75 @@ end
 
 ----------------------------------------------------------------------------------------------------
 
+-- 对策与救援候选共用接入点；英雄仍决定调用位置和是否真正下单。
+local ItemRescue = require(GetScriptDirectory()..'/THDFuncLib/item_rescue')
+function ConsiderItemRescue(item)
+	local bot=GetBot()
+	if bot==nil or item==nil or not ItemRescue.Supports(item) then return BOT_ACTION_DESIRE_NONE,nil end
+	if not item:IsFullyCastable() or bot:IsMuted() or J.CanNotUseAction(bot)
+		or DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return BOT_ACTION_DESIRE_NONE,nil end
+	-- 自机显式加入候选；友军范围包含目标中心外的群体覆盖边缘，遵守Bot可见性。
+	local radius=item:GetName()=='item_tuzhushen' and item:GetSpecialValueFloat('target_radius') or 0
+	local allies=CachedGetNearbyHeroes(bot,math.min(1599,item:GetCastRange()+radius),false,BOT_MODE_NONE)
+	local enemies=CachedGetNearbyHeroes(bot,1599,true,BOT_MODE_NONE)
+	return ItemRescue.Select(bot,item,allies,enemies)
+end
+function UseRescueItem(bot,item,target)
+	if not ItemRescue.Supports(item) or target==nil or not item:IsFullyCastable()
+		or bot:IsMuted() or J.CanNotUseAction(bot) or not target:CanBeSeen() or not target:IsAlive()
+		or GetUnitToUnitDistance(bot,target)>item:GetCastRange()
+		or DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return false end
+	-- 只保护已提交的物品启动，不预约队友，也不跨越原技能连招。
+	bot:Action_UseAbilityOnEntity(item,target)
+	SharedActions=SharedActions or require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+	SharedActions.Protect(bot,item,0.15)
+	bot.THD_CounterplayItemUntil=DotaTime()+0.15
+	return true
+end
+
+local SharedCounterplayEntry
+function ConsiderSharedCounterplayItems()
+	SharedCounterplayEntry=SharedCounterplayEntry or require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_entry')
+	return SharedCounterplayEntry.Think(GetBot(),ConsiderItemCounterplay)
+end
+
+function ConsiderItemCounterplay(item, options)
+	if ItemRescue.Supports(item) then return ConsiderItemRescue(item) end
+	local bot=GetBot()
+	if bot==nil or item==nil or not ItemCounterplay.Supports(item) then return BOT_ACTION_DESIRE_NONE,nil end
+	if not item:IsFullyCastable() then
+		pcall(CounterplayTrace.Skip,bot,item,'item_not_castable')
+		return BOT_ACTION_DESIRE_NONE,nil
+	end
+	options=options or {}
+	local query={}
+	for key,value in pairs(options) do query[key]=value end
+	if bot:IsMuted() or J.CanNotUseAction(bot) then
+		pcall(CounterplayTrace.Skip,bot,item,'action_protected_or_muted')
+		return BOT_ACTION_DESIRE_NONE,nil
+	end
+	if query.preferredTarget==nil then query.preferredTarget=J.GetProperTarget(bot) end
+	if query.offensive==nil then query.offensive=J.IsGoingOnSomeone(bot) end
+	if query.retreat==nil then query.retreat=IsSeriouslyRetreating(bot) end
+	local enemies=query.enemies or CachedGetNearbyHeroes(bot,item:GetCastRange(),true,BOT_MODE_NONE)
+	local allies=query.allies or CachedGetNearbyHeroes(bot,1599,false,BOT_MODE_NONE)
+	return ItemCounterplay.Select(bot,item,enemies,allies,query)
+end
+
 function ConsiderItemStun( item_stun )
+	-- 兼容已有破魔入口的相对顺序，但沉默不能再按 hard 维度选目标。
+	if item_stun:GetName()=='item_pomojinlingli' then
+		local desire,target,reason=ConsiderItemCounterplay(item_stun)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderItemStun','counterplay:'..tostring(reason)) end
+		return desire,target,reason
+	end
 
 	local npcBot = GetBot()
 
 	-- Make sure it's castable
 	if ( not item_stun:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStun", "thd2_item_usage.lua:ConsiderItemStun:797") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	-- Get some of its values
@@ -792,42 +821,47 @@ function ConsiderItemStun( item_stun )
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange , true, BOT_MODE_NONE )
 	local retreatTarget = GetRetreatControlTarget(npcBot, tableNearbyEnemyHeroes, 0.2, nCastRange)
-	if retreatTarget ~= nil then return BOT_ACTION_DESIRE_HIGH, retreatTarget end
+	if retreatTarget ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStun", "thd2_item_usage.lua:ConsiderItemStun:806") end; return BOT_ACTION_DESIRE_HIGH, retreatTarget, 'retreat_control' end
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
 		local j_time=0.2
 		if IsRocket( item_stun:GetName() ) then j_time = 0.5 end
-		if CanCastStunOnTarget( npcEnemy ) and GetModifiersTimeLeft( npcEnemy, ModifierNamesStun ) < j_time then
-			if ( npcBot:GetTarget() == npcEnemy
-			and not (npcEnemy:IsStunned() or npcEnemy:IsRooted()))
+		if CanCastStunOnTarget( npcEnemy ) and ShouldChainItemControl(npcEnemy, item_stun, 'hard', j_time) then
+			if ( npcBot:GetTarget() == npcEnemy )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStun", "thd2_item_usage.lua:ConsiderItemStun:814") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy, 'current_target_chain'
 			end
 
 			if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ))
 			then
 				if ( CanCastStunOnTarget( npcEnemy ) )
 				then
-					return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStun", "thd2_item_usage.lua:ConsiderItemStun:821") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy, 'recent_damage_chain'
 				end
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStun", "thd2_item_usage.lua:ConsiderItemStun:827") end; return BOT_ACTION_DESIRE_NONE, nil
 
 end
 
 ----------------------------------------------------------------------------------------------------
 
 function ConsiderItemRoot( item_root )
+	-- 普通触手保持原逻辑；魔人经卷单独评估突入、机动和保护队友收益。
+	if item_root:GetName()=='item_morenjingjuan' then
+		local desire,target,reason=ConsiderItemCounterplay(item_root)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderItemRoot','counterplay:'..tostring(reason)) end
+		return desire,target,reason
+	end
 
 	local npcBot = GetBot()
 
 	-- Make sure it's castable
 	if ( not item_root:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemRoot", "thd2_item_usage.lua:ConsiderItemRoot:840") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	-- Get some of its values
@@ -836,27 +870,28 @@ function ConsiderItemRoot( item_root )
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200 , true, BOT_MODE_NONE )
 	local retreatTarget = GetRetreatControlTarget(npcBot, tableNearbyEnemyHeroes, 0.2, nCastRange + 200)
-	if retreatTarget ~= nil then return BOT_ACTION_DESIRE_HIGH, retreatTarget end
+	if retreatTarget ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemRoot", "thd2_item_usage.lua:ConsiderItemRoot:849") end; return BOT_ACTION_DESIRE_HIGH, retreatTarget end
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
 		if ( npcBot:GetTarget() == npcEnemy
 		and CanCastStunOnTarget( npcEnemy )
-		and not (npcEnemy:IsStunned() or npcEnemy:IsRooted() or SafeHasModifier(npcEnemy, "modifier_item_morenjingjuan_antiblink")))
+		and ShouldChainItemControl(npcEnemy, item_root, 'movement', 0.2)
+		and not SafeHasModifier(npcEnemy, "modifier_item_morenjingjuan_antiblink"))
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcEnemy
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemRoot", "thd2_item_usage.lua:ConsiderItemRoot:857") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ))
 		then
 			if ( CanCastStunOnTarget( npcEnemy ) )
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemRoot", "thd2_item_usage.lua:ConsiderItemRoot:864") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy
 			end
 		end
 
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemRoot", "thd2_item_usage.lua:ConsiderItemRoot:870") end; return BOT_ACTION_DESIRE_NONE, nil
 
 end
 
@@ -869,7 +904,7 @@ function ConsiderItemSlow( item_slow )
 	-- Make sure it's castable
 	if ( not item_slow:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE,0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:883") end; return BOT_ACTION_DESIRE_NONE,0
 	end
 
 	-- Get some of its values
@@ -888,40 +923,40 @@ function ConsiderItemSlow( item_slow )
 			npcBot:GetActiveMode() == BOT_MODE_RETREAT )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
 			and locationAoE.count > 2 ) then
-		return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:902") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	end
 
 	if ( (npcBot:GetActiveMode() == BOT_MODE_ATTACK or
 			npcBot:GetActiveMode() == BOT_MODE_RETREAT )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_VERYHIGH
 			and locationAoE.count > 0 ) then
-		return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:909") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	end
 
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
 		if SafeHasModifier(npcEnemy,"modifier_item_jiao_shou_play_debuff") or SafeHasModifier(npcEnemy,"modifier_item_zaiezhizhurenxing_play_debuff") then
-			return BOT_ACTION_DESIRE_NONE,0
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:915") end; return BOT_ACTION_DESIRE_NONE,0
 		end
 		if ( npcBot:GetActiveMode() == BOT_MODE_ATTACK and
 				npcBot:GetTarget() == npcEnemy and
 				CanCastStunOnTarget( npcEnemy )
 			)
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:922") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
 			if ( CanCastStunOnTarget( npcEnemy ) )
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:929") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
 			end
 		end
 
 	end
 
-	return BOT_ACTION_DESIRE_NONE,0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSlow", "thd2_item_usage.lua:ConsiderItemSlow:935") end; return BOT_ACTION_DESIRE_NONE,0
 
 end
 
@@ -934,13 +969,13 @@ function ConsiderItemSpeed( item_speed )
 	-- Make sure it's castable
 	if ( not item_speed:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeed", "thd2_item_usage.lua:ConsiderItemSpeed:948") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if ( (npcBot:GetActiveMode() == BOT_MODE_ATTACK or
 			npcBot:GetActiveMode() == BOT_MODE_RETREAT )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH ) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeed", "thd2_item_usage.lua:ConsiderItemSpeed:954") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 1500 , true, BOT_MODE_NONE )
@@ -948,17 +983,17 @@ function ConsiderItemSpeed( item_speed )
 	do
 		if ( npcBot:GetTarget() == npcEnemy )
 		then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeed", "thd2_item_usage.lua:ConsiderItemSpeed:962") end; return BOT_ACTION_DESIRE_HIGH
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeed", "thd2_item_usage.lua:ConsiderItemSpeed:967") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeed", "thd2_item_usage.lua:ConsiderItemSpeed:972") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -969,13 +1004,13 @@ function ConsiderItemSpeedMulti( item_speed )
 	-- Make sure it's castable
 	if ( not item_speed:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:983") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if ( (npcBot:GetActiveMode() == BOT_MODE_ATTACK or
 			npcBot:GetActiveMode() == BOT_MODE_RETREAT )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH ) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:989") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, 650, false, BOT_MODE_NONE )
@@ -986,7 +1021,7 @@ function ConsiderItemSpeedMulti( item_speed )
 				or npcFriend:WasRecentlyDamagedByAnyHero( 1.0 )
 				or IsUnderAttack( npcFriend )
 				) then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:1000") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
@@ -996,17 +1031,17 @@ function ConsiderItemSpeedMulti( item_speed )
 	do
 		if ( npcBot:GetTarget() == npcEnemy )
 		then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:1010") end; return BOT_ACTION_DESIRE_HIGH
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:1015") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:1020") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1020,30 +1055,30 @@ function ConsiderItemStand( item_stand )
 	-- Make sure it's castable
 	if ( not item_stand:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStand", "thd2_item_usage.lua:ConsiderItemStand:1034") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local tableNearbyEnemyHeroes1200 = CachedGetNearbyHeroes( npcBot, 1200 , true, BOT_MODE_NONE )
 
 	if IsSeriouslyRetreating(npcBot) and #tableNearbyEnemyHeroes1200 > 0 then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStand", "thd2_item_usage.lua:ConsiderItemStand:1040") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nRange , true, BOT_MODE_NONE )
 
 	if npcBot:GetActiveMode() == BOT_MODE_ATTACK and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH then
 		if #tableNearbyEnemyHeroes > 2 then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStand", "thd2_item_usage.lua:ConsiderItemStand:1047") end; return BOT_ACTION_DESIRE_HIGH
 		end
 
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
 			if npcBot:GetTarget() == npcEnemy then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStand", "thd2_item_usage.lua:ConsiderItemStand:1053") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemStand", "thd2_item_usage.lua:ConsiderItemStand:1057") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1056,7 +1091,7 @@ function ConsiderItemTeeth( item_teeth )
 	-- Make sure it's castable
 	if ( not item_teeth:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTeeth", "thd2_item_usage.lua:ConsiderItemTeeth:1070") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -1064,46 +1099,20 @@ function ConsiderItemTeeth( item_teeth )
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, npcBot:GetAttackRange()+200, true, BOT_MODE_NONE )
 		if ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTeeth", "thd2_item_usage.lua:ConsiderItemTeeth:1078") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTeeth", "thd2_item_usage.lua:ConsiderItemTeeth:1082") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
 ----------------------------------------------------------------------------------------------------
 
-function ConsiderItemGhost( item_ghost )
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not item_ghost:IsFullyCastable() )
-	then
-		return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-	-- Get some of its values
-	local nCastRange = item_ghost:GetCastRange()
-
-	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200, false, BOT_MODE_NONE )
-
-	for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-	do
-		if ( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5 or
-			npcFriend:WasRecentlyDamagedByAnyHero( 2.5 ) or
-			npcFriend:GetHealth() < npcFriend:GetMaxHealth()*0.5)
-		then
-			return BOT_ACTION_DESIRE_HIGH, npcFriend
-		end
-	end
-
-	return BOT_ACTION_DESIRE_NONE, nil
-
+function ConsiderItemGhost(item_ghost)
+	-- 保留英雄原调用位置，由共享救援评分选择友方目标。
+	return ConsiderItemRescue(item_ghost)
 end
-
-----------------------------------------------------------------------------------------------------
 
 function ConsiderItemWeiJin( item_weijin )
 
@@ -1112,7 +1121,7 @@ function ConsiderItemWeiJin( item_weijin )
 	-- Make sure it's castable
 	if ( not item_weijin:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemWeiJin", "thd2_item_usage.lua:ConsiderItemWeiJin:1126") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -1120,11 +1129,11 @@ function ConsiderItemWeiJin( item_weijin )
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 900-200, true, BOT_MODE_NONE )
 		if ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemWeiJin", "thd2_item_usage.lua:ConsiderItemWeiJin:1134") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemWeiJin", "thd2_item_usage.lua:ConsiderItemWeiJin:1138") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1135,20 +1144,20 @@ function ConsiderItemShield( item_shield )
 	local npcBot = GetBot()
 
 	if ( not item_shield:IsFullyCastable() ) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemShield", "thd2_item_usage.lua:ConsiderItemShield:1149") end; return BOT_ACTION_DESIRE_NONE
 	end
 	if IsSeriouslyRetreating(npcBot) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemShield", "thd2_item_usage.lua:ConsiderItemShield:1152") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 1200 , true, BOT_MODE_NONE )
 
 	if npcBot:GetActiveMode() == BOT_MODE_ATTACK and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
 	and (#tableNearbyEnemyHeroes > 1 or npcBot:GetHealth() < npcBot:GetMaxHealth() * 0.5) then
-		return BOT_ACTION_DESIRE_MODERATE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemShield", "thd2_item_usage.lua:ConsiderItemShield:1159") end; return BOT_ACTION_DESIRE_MODERATE
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemShield", "thd2_item_usage.lua:ConsiderItemShield:1162") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1161,7 +1170,7 @@ function ConsiderItemDouPeng( item_doupeng )
 	-- Make sure it's castable
 	if ( not item_doupeng:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDouPeng", "thd2_item_usage.lua:ConsiderItemDouPeng:1175") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -1171,7 +1180,7 @@ function ConsiderItemDouPeng( item_doupeng )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
 			and #tableNearbyEnemyHeroes1000 > 0
 			) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDouPeng", "thd2_item_usage.lua:ConsiderItemDouPeng:1185") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 550 , true, BOT_MODE_NONE )
@@ -1180,22 +1189,22 @@ function ConsiderItemDouPeng( item_doupeng )
 	do
 		if ( npcBot:GetTarget() == npcEnemy )
 		then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDouPeng", "thd2_item_usage.lua:ConsiderItemDouPeng:1194") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDouPeng", "thd2_item_usage.lua:ConsiderItemDouPeng:1199") end; return BOT_ACTION_DESIRE_HIGH
 		end
 
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDouPeng", "thd2_item_usage.lua:ConsiderItemDouPeng:1203") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
 
 function ConsiderItemFeiXiangJian( item_feixiangjian )
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFeiXiangJian", "thd2_item_usage.lua:ConsiderItemFeiXiangJian:1209") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1207,7 +1216,7 @@ function ConsiderItemXinYan( item_xinyan )
 	-- Make sure it's castable
 	if ( not item_xinyan:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemXinYan", "thd2_item_usage.lua:ConsiderItemXinYan:1221") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	-- Get some of its values
@@ -1219,18 +1228,18 @@ function ConsiderItemXinYan( item_xinyan )
 	do
 		if ( npcBot:GetTarget() == npcEnemy and CanCastStunOnTarget( npcEnemy )  )
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcEnemy
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemXinYan", "thd2_item_usage.lua:ConsiderItemXinYan:1233") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
 			if ( CanCastStunOnTarget( npcEnemy ) )
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemXinYan", "thd2_item_usage.lua:ConsiderItemXinYan:1240") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemXinYan", "thd2_item_usage.lua:ConsiderItemXinYan:1244") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1242,7 +1251,7 @@ function ConsiderItemFan( item_fan )
 	-- Make sure it's castable
 	if ( not item_fan:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFan", "thd2_item_usage.lua:ConsiderItemFan:1256") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	-- Get some of its values
@@ -1256,7 +1265,7 @@ function ConsiderItemFan( item_fan )
 		local locationAoE = CachedFindAoELocation( npcBot, 60002, true, false, npcBot:GetLocation(), nCastRange, nRadius, 0, nDamage )
 
 		if ( locationAoE.count >= 1 ) then
-			return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFan", "thd2_item_usage.lua:ConsiderItemFan:1270") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 		end
 	end
 
@@ -1272,7 +1281,7 @@ function ConsiderItemFan( item_fan )
 
 		if ( locationAoE.count >= 2 )
 		then
-			return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFan", "thd2_item_usage.lua:ConsiderItemFan:1286") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 		end
 	end
 	if ( (npcBot:GetActiveMode() == BOT_MODE_ATTACK or
@@ -1283,53 +1292,18 @@ function ConsiderItemFan( item_fan )
 
 		if ( locationAoE.count >= 1 )
 		then
-			return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFan", "thd2_item_usage.lua:ConsiderItemFan:1297") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemFan", "thd2_item_usage.lua:ConsiderItemFan:1300") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
 
-function ConsiderItemQiJiZhiXing( item_qijizhixing )
-
-	local npcBot = GetBot()
-	local nModifier = npcBot:GetModifierByName("modifier_ability_thdots_ellen04_debuff")
-
-	-- Make sure it's castable
-	if ( not item_qijizhixing:IsFullyCastable() )
-	then
-		return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-	-- Get some of its values
-	local nCastRange = item_qijizhixing:GetCastRange()
-
-	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200, false, BOT_MODE_NONE )
-
-	if HasSpecificEnemyHero("npc_dota_hero_arc_warden") then
-		for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-		do
-		if ( npcBot:GetModifierStackCount(nModifier) >= 4 or
-			npcFriend:GetHealth() < npcFriend:GetMaxHealth()*0.28)
-		then
-			return BOT_ACTION_DESIRE_HIGH, npcFriend
-		end
-	end
-	else
-		for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-		do
-			if ( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5 or
-				npcFriend:WasRecentlyDamagedByAnyHero( 2.5 ) or
-				npcFriend:GetHealth() < npcFriend:GetMaxHealth()*0.5)
-			then
-				return BOT_ACTION_DESIRE_HIGH, npcFriend
-			end
-		end
-	end
-	return BOT_ACTION_DESIRE_NONE, nil
+function ConsiderItemQiJiZhiXing(item_qijizhixing)
+	-- 保留英雄原调用位置，由共享救援评分选择友方目标。
+	return ConsiderItemRescue(item_qijizhixing)
 end
-----------------------------------------------------------------------------------------------------
 
 function ConsiderItemJump( item_jump, delta_min, delta_max, cast_range)
 
@@ -1341,7 +1315,7 @@ function ConsiderItemJump( item_jump, delta_min, delta_max, cast_range)
 	-- Make sure it's castable
 	if ( not item_jump:IsFullyCastable() or IsYugi04NoDisplacementActive(npcBot) )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemJump", "thd2_item_usage.lua:ConsiderItemJump:1355") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	-- Get some of its values
@@ -1358,7 +1332,7 @@ function ConsiderItemJump( item_jump, delta_min, delta_max, cast_range)
 			(target1:GetHealth() < target1:GetMaxHealth()*0.3 or target1:GetHealth() < npcBot:GetAttackDamage() * 3)
 			)
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemJump", "thd2_item_usage.lua:ConsiderItemJump:1372") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 			end
 		end
 	end
@@ -1367,9 +1341,9 @@ function ConsiderItemJump( item_jump, delta_min, delta_max, cast_range)
 		local v_target = - npcBot:GetLocation() + v_shop
 		local dis = GetUnitToLocationDistance( npcBot,v_shop)
 		local v_final = v_target/dis * nCastRange + npcBot:GetLocation()
-		return BOT_ACTION_DESIRE_HIGH, v_final
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemJump", "thd2_item_usage.lua:ConsiderItemJump:1381") end; return BOT_ACTION_DESIRE_HIGH, v_final
 	end
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemJump", "thd2_item_usage.lua:ConsiderItemJump:1383") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1382,24 +1356,24 @@ function ConsiderItemDuQun( item_duqun )
 	-- Make sure it's castable
 	if ( not item_duqun:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDuQun", "thd2_item_usage.lua:ConsiderItemDuQun:1396") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 1600 , true, BOT_MODE_NONE )
 	if HasSpecificEnemyHero("npc_dota_hero_arc_warden") then
 		if npcBot:GetModifierStackCount(nModifier) >= 5 and npcBot:GetModifierRemainingDuration(nModifier) <= 1.3 then
-			return BOT_ACTION_DESIRE_VERYHIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDuQun", "thd2_item_usage.lua:ConsiderItemDuQun:1402") end; return BOT_ACTION_DESIRE_VERYHIGH
 		end
 	else
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
 			if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 				then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDuQun", "thd2_item_usage.lua:ConsiderItemDuQun:1409") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDuQun", "thd2_item_usage.lua:ConsiderItemDuQun:1413") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1411,7 +1385,7 @@ function ConsiderItemMoonBow( item_moon_bow )
 	-- Make sure it's castable
 	if ( not item_moon_bow:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemMoonBow", "thd2_item_usage.lua:ConsiderItemMoonBow:1425") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 	-- Get some of its values
 	local nCastRange = item_moon_bow:GetCastRange()
@@ -1422,11 +1396,11 @@ function ConsiderItemMoonBow( item_moon_bow )
 		do
 			if ( npcBot:GetTarget() == npcEnemy )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemMoonBow", "thd2_item_usage.lua:ConsiderItemMoonBow:1436") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemMoonBow", "thd2_item_usage.lua:ConsiderItemMoonBow:1440") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1438,7 +1412,7 @@ function ConsiderItemKafziel( item_kafziel )
 	-- Make sure it's castable
 	if ( not item_kafziel:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemKafziel", "thd2_item_usage.lua:ConsiderItemKafziel:1452") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	-- Get some of its values
@@ -1451,7 +1425,7 @@ function ConsiderItemKafziel( item_kafziel )
 	do
 		if npcEnemy:HasModifier("modifier_thdots_komachi_04_debuff")
 		then
-			return BOT_ACTION_DESIRE_NONE, nil
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemKafziel", "thd2_item_usage.lua:ConsiderItemKafziel:1465") end; return BOT_ACTION_DESIRE_NONE, nil
 		end
 		if ( CanCastStunOnTarget( npcEnemy ) )
 		then
@@ -1461,15 +1435,15 @@ function ConsiderItemKafziel( item_kafziel )
 				npcEnemy:GetUnitName() == "npc_dota_hero_dark_seer" or
 				npcEnemy:GetUnitName() == "npc_dota_hero_naga_siren" )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemKafziel", "thd2_item_usage.lua:ConsiderItemKafziel:1475") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 			end
 		end
 	end
 	if (target_cache ~= nil)
 	then
-		return BOT_ACTION_DESIRE_HIGH, target_cache
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemKafziel", "thd2_item_usage.lua:ConsiderItemKafziel:1481") end; return BOT_ACTION_DESIRE_HIGH, target_cache
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemKafziel", "thd2_item_usage.lua:ConsiderItemKafziel:1483") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 ----------------------------------------------------------------------------------------------------
 
@@ -1480,12 +1454,12 @@ function ConsiderItemBlue( item_blue )
 	-- Make sure it's castable
 	if ( not item_blue:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBlue", "thd2_item_usage.lua:ConsiderItemBlue:1494") end; return BOT_ACTION_DESIRE_NONE
 	end
 	if (npcBot:GetMana() < npcBot:GetMaxMana()* 0.3) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBlue", "thd2_item_usage.lua:ConsiderItemBlue:1497") end; return BOT_ACTION_DESIRE_HIGH
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBlue", "thd2_item_usage.lua:ConsiderItemBlue:1499") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1496,7 +1470,7 @@ function ConsiderItemHorseRed( item_horse_red )
 
 	-- Make sure it's castable
 	if (not item_horse_red:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseRed", "thd2_item_usage.lua:ConsiderItemHorseRed:1510") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- 框架开启时保留 CRITICAL 门槛；关闭时退回 Valve 的高欲望撤退判断。
@@ -1507,7 +1481,7 @@ function ConsiderItemHorseRed( item_horse_red )
 		shouldUseForRetreat = J.IsSeriouslyRetreating(npcBot)
 	end
 	if not shouldUseForRetreat then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseRed", "thd2_item_usage.lua:ConsiderItemHorseRed:1521") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 600, true, BOT_MODE_NONE )
@@ -1515,10 +1489,10 @@ function ConsiderItemHorseRed( item_horse_red )
 	and npcBot:TimeSinceDamagedByAnyHero() >= 2.5
 	and npcBot:GetHealth()/npcBot:GetMaxHealth() <= 0.8
 	then
-		return BOT_ACTION_DESIRE_MODERATE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseRed", "thd2_item_usage.lua:ConsiderItemHorseRed:1529") end; return BOT_ACTION_DESIRE_MODERATE
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseRed", "thd2_item_usage.lua:ConsiderItemHorseRed:1532") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1530,7 +1504,7 @@ function ConsiderItemHorseGreen( item_horse_green )
 
 	-- Make sure it's castable
 	if (not item_horse_green:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseGreen", "thd2_item_usage.lua:ConsiderItemHorseGreen:1544") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -1538,11 +1512,11 @@ function ConsiderItemHorseGreen( item_horse_green )
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, npcBot:GetAttackRange(), true, BOT_MODE_NONE )
 		if ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseGreen", "thd2_item_usage.lua:ConsiderItemHorseGreen:1552") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseGreen", "thd2_item_usage.lua:ConsiderItemHorseGreen:1556") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1557,7 +1531,7 @@ function ConsiderItemHorseKing( item_horse_king )
 	-- Make sure it's castable
 	if (not item_horse_king:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1571") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -1565,28 +1539,28 @@ function ConsiderItemHorseKing( item_horse_king )
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nRange, true, BOT_MODE_NONE )
 		if ( #tableNearbyEnemyHeroes > 0 ) then
 			if npcBot:HasModifier("modifier_item_horse_king_open") then
-				return BOT_ACTION_DESIRE_NONE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1579") end; return BOT_ACTION_DESIRE_NONE
 			end
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1581") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
 	if IsSeriouslyRetreating(npcBot) then
 		if npcBot:HasModifier("modifier_item_horse_king_open") then
-			return BOT_ACTION_DESIRE_NONE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1587") end; return BOT_ACTION_DESIRE_NONE
 		end
-		return BOT_ACTION_DESIRE_MODERATE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1589") end; return BOT_ACTION_DESIRE_MODERATE
 	end
 
 	-- 想办法主动关掉
 	if npcBot:HasModifier("modifier_item_horse_king_open") then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nRange, true, BOT_MODE_NONE )
 		if not ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1596") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemHorseKing", "thd2_item_usage.lua:ConsiderItemHorseKing:1600") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -1599,7 +1573,7 @@ function ConsiderItemYukkuriStick( item_yukkuri_stick )
 	-- Make sure it's castable
 	if ( not item_yukkuri_stick:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1613") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Get some of its values
@@ -1609,32 +1583,32 @@ function ConsiderItemYukkuriStick( item_yukkuri_stick )
 	local j_time=0.2
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200 , true, BOT_MODE_NONE )
 	local retreatTarget = GetRetreatControlTarget(npcBot, tableNearbyEnemyHeroes, j_time, nCastRange + 200)
-	if retreatTarget ~= nil then return BOT_ACTION_DESIRE_HIGH, retreatTarget end
+	if retreatTarget ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1623") end; return BOT_ACTION_DESIRE_HIGH, retreatTarget, 'retreat_control' end
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
 		-- 邻近英雄缓存可能短暂保留已移除句柄，先用 IsNull 链路淘汰后再读取状态。
 		if IsValid(npcEnemy) then
-			if npcEnemy:HasModifier("modifier_thdots_shikieiki04_debuff") or npcEnemy:IsHexed()
+			if npcEnemy:HasModifier("modifier_thdots_shikieiki04_debuff")
 			then
-				return BOT_ACTION_DESIRE_NONE, nil
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1630") end; return BOT_ACTION_DESIRE_NONE, nil
 			end
-			if GetModifiersTimeLeft( npcEnemy, ModifierNamesStun ) < j_time then
+			if ShouldChainItemControl(npcEnemy, item_yukkuri_stick, 'hard', j_time) then
 				if ( npcBot:GetTarget() == npcEnemy and CanCastStunOnTarget( npcEnemy ))
 				then
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1635") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy, 'current_target_chain'
 				end
 
 				if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ))
 				then
 					if ( CanCastStunOnTarget( npcEnemy ) )
 					then
-						return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+						if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1642") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy, 'recent_damage_chain'
 					end
 				end
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemYukkuriStick", "thd2_item_usage.lua:ConsiderItemYukkuriStick:1648") end; return BOT_ACTION_DESIRE_NONE, nil
 
 end
 
@@ -1646,14 +1620,14 @@ function ConsiderItemTiDeng( item_tideng )
 	-- Make sure it's castable
 	if ( not item_tideng:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTiDeng", "thd2_item_usage.lua:ConsiderItemTiDeng:1660") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if (npcBot:GetHealth() < npcBot:GetMaxHealth()* 0.35) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTiDeng", "thd2_item_usage.lua:ConsiderItemTiDeng:1664") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemTiDeng", "thd2_item_usage.lua:ConsiderItemTiDeng:1667") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -1665,7 +1639,7 @@ function ConsiderItemBook( item_three_dimension )
 	-- Make sure it's castable
 	if ( not item_three_dimension:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBook", "thd2_item_usage.lua:ConsiderItemBook:1679") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	-- Get some of its values
@@ -1674,23 +1648,23 @@ function ConsiderItemBook( item_three_dimension )
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange+200 , true, BOT_MODE_NONE )
 	local retreatTarget = GetRetreatControlTarget(npcBot, tableNearbyEnemyHeroes, 0.2, nCastRange + 200)
-	if retreatTarget ~= nil then return BOT_ACTION_DESIRE_HIGH, retreatTarget end
+	if retreatTarget ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBook", "thd2_item_usage.lua:ConsiderItemBook:1688") end; return BOT_ACTION_DESIRE_HIGH, retreatTarget end
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
 		if ( npcBot:GetTarget() == npcEnemy and CanCastStunOnTarget( npcEnemy ))
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcEnemy
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBook", "thd2_item_usage.lua:ConsiderItemBook:1693") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ))
 		then
 			if ( CanCastStunOnTarget( npcEnemy ) )
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBook", "thd2_item_usage.lua:ConsiderItemBook:1700") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemBook", "thd2_item_usage.lua:ConsiderItemBook:1704") end; return BOT_ACTION_DESIRE_NONE, nil
 
 end
 
@@ -1702,236 +1676,45 @@ function ConsiderItemDoctorDoll(item_doctor_doll)
 
 	if ( not item_doctor_doll:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDoctorDoll", "thd2_item_usage.lua:ConsiderItemDoctorDoll:1716") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if IsSeriouslyRetreating(npcBot) or npcBot:GetHealth() < npcBot:GetMaxHealth()*0.25 then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDoctorDoll", "thd2_item_usage.lua:ConsiderItemDoctorDoll:1720") end; return BOT_ACTION_DESIRE_HIGH
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemDoctorDoll", "thd2_item_usage.lua:ConsiderItemDoctorDoll:1722") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
 
 
+local NeutralItems
+local neutralServices
+local function GetNeutralServices()
+    if not neutralServices then
+        neutralServices={nearby=CachedGetNearbyHeroes,aoe=CachedFindAoELocation,
+            fallenSafe=GetFallenSkySafeCastLocation,noDisplacement=IsYugi04NoDisplacementActive,
+            speedMulti=ConsiderItemSpeedMulti,heal=ConsiderItemWeiJin}
+    end
+    return neutralServices
+end
+
+-- 紧急入口只检查中立，不推进普通资源物品；实际发单或已有中立生命周期时返回true。
+function ConsiderNeutralEmergencyItems(bot,tBlacklist,nativeAvailable)
+    bot=bot or GetBot()
+    -- 回调存在与否由调用它的英雄脚本作用域判断，不在共享模块猜测VM环境。
+    if bot and nativeAvailable~=nil then bot.THD_NeutralNativeAvailable=nativeAvailable end
+    NeutralItems=NeutralItems or require(GetScriptDirectory()..'/THDFuncLib/neutral_items')
+    return NeutralItems.Think(bot,'emergency',tBlacklist,GetNeutralServices())
+end
+
 function ConsiderNeutralItems(tBlacklist)
-
-	local npcBot = GetBot()
-	if J.IsTeiActionProtected(npcBot) then return end
-	if npcBot:GetUnitName() == 'npc_dota_hero_chaos_knight' then
-		local actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
-		if actions.MokouProtected(npcBot) or (npcBot.THD_MokouAction ~= nil and DotaTime() <= npcBot.THD_MokouAction.expires) then return end
-	end
-	-- 覆盖华扇等独立调度英雄；SharedThink同帧去重且保留施法/背包保护。
-	if SharedResourceItems(npcBot) then return end
-	-- 中立物品有独立入口，补齐华扇引导、自锁与接管窗口保护。
-	if npcBot:GetUnitName() == 'npc_dota_hero_bristleback' then
-		local actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
-		if actions.KasenProtected(npcBot) or (npcBot.THD_KasenAction ~= nil and DotaTime() <= npcBot.THD_KasenAction.expires) then return end
-	end
-	local DOTA_ITEM_NEUTRAL_SLOT = 16
-	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 650 , true, BOT_MODE_NONE )
-
-	local item = npcBot:GetItemInSlot(DOTA_ITEM_NEUTRAL_SLOT)
-	if item == nil or not item:IsFullyCastable() then
-		return
-	end
-
-	local itemName = item:GetName()
-	local nCastRange = item:GetCastRange()
-
-	local tDemoniconSpecificHeroes = {"npc_dota_hero_clinkz", "npc_dota_hero_rattletrap", "npc_dota_hero_riki"}
-
-	if tBlacklist ~= nil and #tBlacklist > 0 then
-		for _, blacklistedItem in pairs(tBlacklist) do
-			if itemName == blacklistedItem then
-				return
-			end
-		end
-	end
-
-	if itemName == "item_unstable_wand" then
-		if IsSeriouslyRetreating(npcBot) then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_polliwog_charm" then
-		local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200, false, BOT_MODE_NONE )
-		for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-		do
-			if npcFriend:GetHealth() < npcFriend:GetMaxHealth()*0.8 then
-				npcBot:Action_UseAbilityOnEntity(item,npcFriend)
-				return
-			end
-		end
-		return
-	elseif itemName == "item_kobold_cup" then
-		if ConsiderItemSpeedMulti(item) > 0 then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-	elseif itemName == "item_essence_ring" then
-		if IsSeriouslyRetreating(npcBot) or npcBot:GetHealth() < npcBot:GetMaxHealth()*0.25 then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-	elseif itemName == "item_rippers_lash" then
-		local nRadius = 200
-		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
-		if #tableNearbyEnemyHeroes > 0 then
-			for _, npcEnemy in pairs(tableNearbyEnemyHeroes) do
-				if CanCastNeutralItemOnTarget(npcEnemy) then
-					local locationAoE = CachedFindAoELocation( npcBot, 60005, true, true, npcEnemy:GetLocation(), nCastRange, nRadius, 0, 0 )
-					if locationAoE.count > 1 then
-						npcBot:Action_UseAbilityOnLocation(item,locationAoE.targetloc)
-						return
-					end
-				end
-			end
-			npcBot:Action_UseAbilityOnLocation(item,tableNearbyEnemyHeroes[1]:GetLocation())
-			return
-		end
-		return
-	elseif itemName == "item_pogo_stick" then
-		if IsSeriouslyRetreating(npcBot) and not IsYugi04NoDisplacementActive(npcBot) then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_mana_draught" then
-		npcBot:Action_UseAbility(item)
-		return
-	elseif itemName == "item_gale_guard" then
-		if ConsiderItemDouPeng(item) > 0 then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_jidi_pollen_bag" then
-		if ConsiderItemWeiJin(item) > 0 then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_psychic_headband" then
-		if IsSeriouslyRetreating(npcBot) then
-			tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
-			if #tableNearbyEnemyHeroes > 0 then
-				if CanCastNeutralItemOnTarget(tableNearbyEnemyHeroes[1]) then
-					npcBot:Action_UseAbilityOnEntity(item,tableNearbyEnemyHeroes[1])
-				end
-			return
-			end
-		end
-		return
-	elseif itemName == "item_crippling_crossbow" then
-		if npcBot:GetActiveMode() == BOT_MODE_ATTACK then
-			tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
-			if #tableNearbyEnemyHeroes > 0 then
-				for _, npcEnemy in pairs(tableNearbyEnemyHeroes) do
-					if npcBot:GetTarget() == npcEnemy and CanCastNeutralItemOnTarget(npcEnemy) then
-						npcBot:Action_UseAbilityOnEntity(item,npcEnemy)
-						return
-					end
-				end
-			end
-		end
-		return
-	elseif itemName == "item_outworld_staff" then
-		local tableIncomingProjectiles = npcBot:GetIncomingTrackingProjectiles()
-		for _,p in pairs( tableIncomingProjectiles )
-		do
-			if p.ability ~= nil and p.caster ~=nil and p.caster:IsHero() then
-				local stunTime = p.ability:GetSpecialValueFloat("stun_duration") or p.ability:GetSpecialValueFloat("rocket_stun_duration") or 0
-				if stunTime > 0 then
-					npcBot:Action_UseAbility(item)
-				end
-			end
-		end
-		return
-	elseif itemName == "item_pyrrhic_cloak" then
-		tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange+50, true, BOT_MODE_NONE )
-		local mxcap=0
-		local mxTarget=nil
-		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
-		do
-			if CanCastNeutralItemOnTarget(npcEnemy) then
-				local capability = GetCapability(npcEnemy)
-				if capability > mxcap then
-					mxcap=capability
-					mxTarget=npcEnemy
-				end
-			end
-		end
-		if #tableNearbyEnemyHeroes > 2 then
-			if mxTarget ~= nil then
-				npcBot:Action_UseAbilityOnEntity(item,mxTarget)
-				return
-			end
-		end
-
-		if #tableNearbyEnemyHeroes > 0 and (npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
-		and((npcBot:GetActiveMode() == BOT_MODE_ATTACK and #tableNearbyEnemyHeroes > 1)
-		or npcBot:GetActiveMode() == BOT_MODE_RETREAT)) then
-			if mxTarget ~= nil then
-				npcBot:Action_UseAbilityOnEntity(item,mxTarget)
-				return
-			end
-		end
-		return
-	elseif itemName == "item_fallen_sky" then
-		local nRadius = 315
-		tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
-		if #tableNearbyEnemyHeroes > 0 then
-			for _, npcEnemy in pairs(tableNearbyEnemyHeroes) do
-				if CanCastNeutralItemOnTarget(npcEnemy) then
-					local locationAoE = CachedFindAoELocation( npcBot, 60006, true, true, npcEnemy:GetLocation(), nCastRange, nRadius, 0, 0 )
-					if locationAoE.count > 2 then
-						local vCastLocation = GetFallenSkySafeCastLocation(npcBot, locationAoE.targetloc, tableNearbyEnemyHeroes, nCastRange)
-						if vCastLocation ~= nil then
-							npcBot:Action_UseAbilityOnLocation(item,vCastLocation)
-							return
-						end
-					elseif npcBot:GetActiveMode() == BOT_MODE_ATTACK and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH then
-						local vCastLocation = GetFallenSkySafeCastLocation(npcBot, npcEnemy:GetLocation(), tableNearbyEnemyHeroes, nCastRange)
-						if vCastLocation ~= nil then
-							npcBot:Action_UseAbilityOnLocation(item,vCastLocation)
-							return
-						end
-					elseif IsSeriouslyRetreating(npcBot) then
-						local v_shop = GetShopLocation(npcBot:GetTeam(),SHOP_HOME)
-						local v_target = - npcBot:GetLocation() + v_shop
-						local dis = GetUnitToLocationDistance( npcBot,v_shop)
-						local v_final = v_target/dis * nCastRange + npcBot:GetLocation()
-						npcBot:Action_UseAbilityOnLocation(item,v_final)
-						return
-					end
-				end
-			end
-		end
-		return
-	elseif itemName == "item_minotaur_horn" then
-		if IsSeriouslyRetreating(npcBot)
-		or (npcBot:GetActiveMode() == BOT_MODE_ATTACK
-		and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
-		and #tableNearbyEnemyHeroes > 2) then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_spider_legs" then
-		if ConsiderItemSpeed(item) > 0 then
-			npcBot:Action_UseAbility(item)
-			return
-		end
-		return
-	elseif itemName == "item_demonicon" then
-		if HasSpecificEnemyHeroList(tDemoniconSpecificHeroes) or
-		(npcBot:GetActiveMode() == BOT_MODE_ATTACK and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH) then
-			npcBot:Action_UseAbility(item)
-		end
-	end
+    local bot=GetBot()
+    if bot==nil then return false end
+    -- 保持原有资源入口的相对顺序，已提交的资源动作也要求调用者让出本轮。
+    if SharedResourceItems(bot) then return true,'shared_resource' end
+    NeutralItems=NeutralItems or require(GetScriptDirectory()..'/THDFuncLib/neutral_items')
+    return NeutralItems.Think(bot,'normal',tBlacklist,GetNeutralServices())
 end
 
 function CanCastNeutralItemOnTarget(npcTarget)

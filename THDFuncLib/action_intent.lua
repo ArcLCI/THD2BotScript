@@ -1,6 +1,8 @@
 -- 普通移动/普攻的意图复用；施法队列和模式任务不归此模块所有。
 local A = {}
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
+local Clown=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/clown_avoidance')
+local NeutralLifecycle=require(GetScriptDirectory()..'/THDFuncLib/neutral_lifecycle')
 
 -- 仅记录确实提交的命令；不改变旧接口的动作、欲望或保护规则。
 function A.NoteIssued(unit, kind, target, location)
@@ -29,12 +31,102 @@ function A.ValidTarget(target)
 	return target ~= nil and not target:IsNull() and target:CanBeSeen() and target:IsAlive()
 end
 
+-- 键山雏的所有权有截止时间；仅本英雄、本任务生效，状态推进由EVASIVE负责。
+function A.HinaProtected(unit)
+    local state=unit and unit.THD_Hina
+    return state~=nil and unit:GetUnitName()=='npc_dota_hero_witch_doctor'
+        and (state.kind~='spin' or state.started==true)
+        and unit:IsAlive() and DotaTime()<=state.expires
+end
+
+-- 蕾米利亚只保护已提交动作、W往返间隙与真实自锁；R持续开启不持有动作锁。
+function A.RemiliaProtected(unit,ignoreInventory)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_warlock' or not unit:IsAlive() then return false end
+	if unit:HasModifier('modifier_thdots_Remilia02_action')
+	or unit:HasModifier('modifier_thdots_Remilia02_action_stage2')
+	or unit:HasModifier('modifier_thdots_Remilia03_think_interval') then return true end
+	local active=unit:GetCurrentActiveAbility()
+	local casting=unit:IsCastingAbility() or unit:IsChanneling()
+	for _,name in ipairs({'ability_thdots_remilia01','ability_thdots_remilia02','ability_thdots_remilia03',
+		'ability_thdots_remilia04','ability_thdots_remilia_shard'}) do
+		local ability=unit:GetAbilityByName(name)
+		if ability and (ability:IsInAbilityPhase() or ability:IsChanneling() or (casting and active==ability)) then return true end
+	end
+	local s=unit.THD_Remilia
+	local now=DotaTime()
+	-- 跳跃/护盾等物品的真实前摇可能晚于确认预算，不能在预算边沿让其他模式打断。
+	local pending=s and s.pending
+	if pending and pending.handle and not pending.handle:IsNull()
+	and (pending.handle:IsInAbilityPhase() or pending.handle:IsChanneling()) then return true end
+	return (s~=nil and ((s.committed and s.phase~=nil and now<=(s.deadline or -90))
+		or (s.committed and s.wMotion~=nil and now<=(s.wFlightUntil or -90))
+		or (s.pending~=nil and now<(s.pending.untilAt or -90))))
+		or (not ignoreInventory and now<(unit.THD_RemiliaInventoryUntil or -90))
+end
+
+-- 映姬只保护已提交施法和替身显隐；R持续减益不持锁。
+function A.ShikieikiProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_storm_spirit' or not unit:IsAlive() then return false end
+	for _,name in ipairs({'ability_thdots_shikieiki01','ability_thdots_shikieiki02','ability_thdots_shikieiki04'}) do
+		local ability=unit:GetAbilityByName(name)
+		if ability and (ability:IsInAbilityPhase() or ability:IsChanneling()) then return true end
+	end
+	local state=unit.THD_Shikieiki
+	local pending=state and state.pending
+	if pending and pending.handle and not pending.handle:IsNull()
+	and (pending.handle:IsInAbilityPhase() or pending.handle:IsChanneling()) then return true end
+	return pending~=nil and DotaTime()<(pending.untilAt or -90)
+end
+
+-- 梅蒂欣只保护真实前摇/引导和已发单的短启动预算；持续反伤与狂乱不持锁。
+function A.MedicineProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_viper' or not unit:IsAlive() then return false end
+	local p=unit.THD_Medicine and unit.THD_Medicine.pending
+	if p and p.handle and not p.handle:IsNull() and
+		(p.handle:IsInAbilityPhase() or p.handle:IsChanneling() or DotaTime()<(p.untilAt or -90)) then return true end
+	for _,name in ipairs({'ability_thdots_medicine01','ability_thdots_medicine02','ability_thdots_medicine03',
+		'ability_thdots_medicineEx','ability_thdots_medicine04'}) do
+		local ability=unit:GetAbilityByName(name)
+		if ability and (ability:IsInAbilityPhase() or ability:IsChanneling()) then return true end
+	end
+	return false
+end
+
+-- 拉尔瓦由ROAM推进Q往返/落地；只保护本机实际飞行、前摇和短确认，不锁住W/R持续期。
+function A.LarvaProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_dark_willow' or not unit:IsAlive() then return false end
+	if unit:HasModifier('modifier_ability_larva01_dash') then return true end
+	for _,name in ipairs({'ability_thdots_larva01_1','ability_thdots_larva01_2','ability_thdots_larva02',
+		'ability_thdots_larva03','ability_thdots_larva04'}) do
+		local a=unit:GetAbilityByName(name)
+		if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+	end
+	local s=unit.THD_Larva
+	local p=s and s.pending
+	if p and p.handle and not p.handle:IsNull() and (p.handle:IsInAbilityPhase() or p.handle:IsChanneling()
+		or DotaTime()<p.untilAt) then return true end
+	return s~=nil and s.follow~=nil and DotaTime()<s.follow.expires
+end
+
 function A.Protected(unit, owner, lifecycleOnly)
 	if unit == nil or unit:IsNull() or not unit:IsAlive() then return true end
+	if NeutralLifecycle.Protected(unit) then return true end
+	if owner~='larva' and A.LarvaProtected(unit) then return true end
+	if A.MedicineProtected(unit) then return true end
+	if A.RemiliaProtected(unit,owner=='remilia_inventory') then return true end
+	if A.ShikieikiProtected(unit) then return true end
+	if owner ~= 'hina' and A.HinaProtected(unit) then return true end
+	if A.YuyukoProtected(unit,owner=='yuyuko_inventory') then return true end
+	if A.DaiyouseiProtected(unit) then return true end
 	if A.TeiBurstProtected(unit) then return true end
 	if owner ~= 'tei_engagement' and A.TeiEngagementProtected(unit) then return true end
-	-- 妖梦冲刺由游戏侧0.4秒位移modifier驱动，不能在两个位移tick之间下替换动作。
-	if unit:GetUnitName()=='npc_dota_hero_juggernaut' and unit:HasModifier('modifier_thdots_youmu01_think_interval') then return true end
+	-- 妖梦Q/R由游戏侧定时modifier驱动；保护R前摇与斩击，E/Ex增益不持整段锁。
+	if unit:GetUnitName()=='npc_dota_hero_juggernaut' then
+		if unit:HasModifier('modifier_thdots_youmu01_think_interval')
+		or unit:HasModifier('modifier_thdots_youmu04_states') then return true end
+		local ultimate=unit:GetAbilityByName('ability_thdots_youmu04')
+		if ultimate and (ultimate:IsInAbilityPhase() or ultimate:IsChanneling()) then return true end
+	end
 	if not lifecycleOnly and A.RunePickupProtected(unit) then return true end
 	-- 莲花已发单到消耗确认之间保持有界保护，确认轮询本身不经过动作入口。
 	local lotus=unit.THD_LotusCast
@@ -86,6 +178,18 @@ function A.TeiEngagementProtected(unit)
 		and (DotaTime()<=pending.expires or pending.handle:IsInAbilityPhase() or pending.handle:IsChanneling())
 end
 
+-- 只保护幽幽子的已提交跳大/真实施法及死亡灵魂阶段，不保护未提交候选。
+function A.YuyukoProtected(unit,ignoreInventory)
+	if unit==nil or unit:GetUnitName()~='npc_dota_hero_necrolyte' or not unit:IsAlive() then return false end
+	if unit:HasModifier('modifier_thdots_yuyukoEx') then return true end
+	local r=unit:GetAbilityByName('ability_thdots_yuyuko04')
+	if r and (r:IsInAbilityPhase() or r:IsChanneling()) then return true end
+	local s=unit.THD_Yuyuko
+	local now=DotaTime()
+	return (s~=nil and ((s.phase~=nil and now<=(s.deadline or -90)) or now<(s.actionUntil or -90)))
+		or (not ignoreInventory and now<(unit.THD_YuyukoInventoryUntil or -90))
+end
+
 -- 因幡帝爆发准备跨越多个动作；步骤之间同样受保护，不向普通移动/物品让出空隙。
 function A.TeiBurstProtected(unit)
 	local state = unit and unit.THD_TeiBurst
@@ -94,6 +198,31 @@ function A.TeiBurstProtected(unit)
 	local step = state.pending
 	return step ~= nil and step.handle ~= nil and not step.handle:IsNull()
 		and (DotaTime() <= step.confirmUntil or step.handle:IsInAbilityPhase() or step.handle:IsChanneling())
+end
+
+-- 强化攻击只持有一个短窗口；失去目标、被缴械或进入撤退即放开普通模式。
+function A.DaiyouseiAttackProtected(unit)
+	if unit == nil or unit:IsNull() or unit:GetUnitName() ~= 'npc_dota_hero_nyx_assassin' or not unit:IsAlive() then return false end
+	local attack=unit.THD_Daiyousei and unit.THD_Daiyousei.attack
+	if not attack or DotaTime()>=attack.untilAt or unit:IsDisarmed() or unit:IsStunned() or unit:IsHexed() then return false end
+	local target=attack.target
+	return A.ValidTarget(target) and target:GetTeam()~=unit:GetTeam() and not target:IsInvulnerable()
+		and not target:IsAttackImmune() and GetUnitToUnitDistance(unit,target)<=unit:GetAttackRange()+80
+		and unit:GetActiveMode()~=BOT_MODE_RETREAT
+end
+
+-- 大妖精仅保护已发单确认、真实施法及单次普攻前摇；R隐身增益不禁止普通行动。
+function A.DaiyouseiProtected(unit)
+	if unit == nil or unit:IsNull() or unit:GetUnitName() ~= 'npc_dota_hero_nyx_assassin' or not unit:IsAlive() then return false end
+	local state = unit.THD_Daiyousei
+	local pending = state and state.pending
+	if pending and DotaTime() < pending.untilAt then return true end
+	for _, name in ipairs({'ability_thdots_daiyousei01', 'ability_thdots_daiyousei05',
+		'ability_thdots_daiyousei03', 'ability_thdots_daiyousei04'}) do
+		local ability = unit:GetAbilityByName(name)
+		if ability and (ability:IsInAbilityPhase() or ability:IsChanneling()) then return true end
+	end
+	return A.DaiyouseiAttackProtected(unit)
 end
 
 -- 妹红只保护已提交的启动窗口和真实位移/变蛋/冲锋，不锁住大招普攻增益。
@@ -129,6 +258,8 @@ end
 function A.Attack(unit, target, once, owner)
 	if not A.ValidTarget(target) or A.Protected(unit, owner) then return false, false end
 	if target:IsInvulnerable() or target:IsAttackImmune() or target:HasModifier('modifier_fountain_glyph') then return false,false end
+	-- 与原生Attack同用短时驻留代价；只拒绝本次普通攻击，不发STOP或替换移动。
+	if not Clown.AttackAllowed(unit,target) then return false,false end
 	-- 动作仍然存活时复用；一次攻击完成回到空闲后才允许下一次攻击。
 	if unit:GetCurrentActionType() == BOT_ACTION_TYPE_ATTACK and unit:GetAttackTarget() == target then
 		return true, false

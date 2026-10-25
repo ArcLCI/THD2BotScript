@@ -41,6 +41,9 @@ function GetEmptyInventoryAmount( bot )
 end
 
 function GetSwitchableInventoryAmount( bot )
+	-- 在GetEmptyBackpackSlot等嵌套取槽之前校验句柄及非同队可见性。
+	if bot == nil or bot:IsNull()
+		or (bot:GetTeam() ~= GetTeam() and not bot:CanBeSeen()) then return 0 end
 
 	local amount = 0
 

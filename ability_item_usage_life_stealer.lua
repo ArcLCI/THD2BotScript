@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -37,21 +38,21 @@ function MyItemUsageThink()
 	if ( item_ghost~=nil and item_ghost:IsFullyCastable() )
 	then
 		--print("stun item exist")
-		local castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemGhost") end; local castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemGhostDesire", "ConsiderItemGhost") end
 		if ( castItemGhostDesire > 0 )
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_ghost, castItemGhostTarget )
-			return
+			if not UseRescueItem(npcBot,item_ghost,castItemGhostTarget) then return end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_ghost, "ability_item_usage_life_stealer.lua:MyItemUsageThink:44", "Action_UseAbilityOnEntity", castItemGhostTarget, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemGhostDesire", nil) end) end
+			return true
 		end
 	end
 
 	if ( item_shield~=nil and item_shield:IsFullyCastable() )
 	then
-		local castItemShieldDesire = ConsiderItemShield(item_shield)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemShield") end; local castItemShieldDesire = ConsiderItemShield(item_shield); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemShieldDesire", "ConsiderItemShield") end
 		if ( castItemShieldDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_shield )
+			npcBot:Action_UseAbility( item_shield ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_shield, "ability_item_usage_life_stealer.lua:MyItemUsageThink:54", "Action_UseAbility", nil, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemShieldDesire", nil) end) end
 			return
 		end
 	end
@@ -59,31 +60,33 @@ function MyItemUsageThink()
 	if ( item_weijin~=nil and item_weijin:IsFullyCastable() )
 	then
 		--print("stun item exist")
-		local castItemWeijinDesire = ConsiderItemWeiJin(item_weijin)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemWeiJin") end; local castItemWeijinDesire = ConsiderItemWeiJin(item_weijin); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemWeijinDesire", "ConsiderItemWeiJin") end
 		if ( castItemWeijinDesire > 0 )
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbility( item_weijin )
+			npcBot:Action_UseAbility( item_weijin ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_weijin, "ability_item_usage_life_stealer.lua:MyItemUsageThink:66", "Action_UseAbility", nil, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemWeijinDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_kafziel~=nil and item_kafziel:IsFullyCastable() )
 	then
-		local castItemKafzielDesire, castItemKafzielTarget = ConsiderItemKafziel( item_kafziel )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemKafziel") end; local castItemKafzielDesire, castItemKafzielTarget = ConsiderItemKafziel( item_kafziel ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemKafzielDesire", "ConsiderItemKafziel") end
 		if ( castItemKafzielDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_kafziel, castItemKafzielTarget )
+			npcBot:Action_UseAbilityOnEntity( item_kafziel, castItemKafzielTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_kafziel, "ability_item_usage_life_stealer.lua:MyItemUsageThink:75", "Action_UseAbilityOnEntity", castItemKafzielTarget, "ability_item_usage_life_stealer.lua:MyItemUsageThink:castItemKafzielDesire", nil) end) end
 			return
 		end
 	end
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
-	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if MyItemUsageThink() then return end
+	if ConsiderNeutralItems() then return end
 
 
 	local npcBot = GetBot()
@@ -95,21 +98,23 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_rumia04" )
 
 	-- Consider using each ability
-	cast01Desire = ConsiderAbilityRumia01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityRumia01") end; cast01Desire = ConsiderAbilityRumia01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityRumia01") end
 	if ( cast01Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability01 )
+		npcBot:Action_UseAbility( ability01 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_life_stealer.lua:AbilityUsageThink:101", "Action_UseAbility", nil, "ability_item_usage_life_stealer.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast04Desire, cast04Target = ConsiderAbilityRumia04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityRumia04") end; cast04Desire, cast04Target = ConsiderAbilityRumia04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_life_stealer.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityRumia04") end
 
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnEntity( ability04 , cast04Target )
+		npcBot:Action_UseAbilityOnEntity( ability04 , cast04Target ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_life_stealer.lua:AbilityUsageThink:109", "Action_UseAbilityOnEntity", cast04Target, "ability_item_usage_life_stealer.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -126,7 +131,7 @@ function ConsiderAbilityRumia01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia01", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia01:129") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Fighting or Retreating 
@@ -138,12 +143,12 @@ function ConsiderAbilityRumia01()
 		do
 			if ( npcEnemy ~= nil )
 			then
-				return BOT_ACTION_DESIRE_MODERATE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia01", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia01:141") end; return BOT_ACTION_DESIRE_MODERATE
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia01", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia01:146") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -155,7 +160,7 @@ function ConsiderAbilityRumia04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia04", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia04:158") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local item_ganggenier = IsItemAvailable( "item_ganggenier" )
@@ -178,7 +183,7 @@ function ConsiderAbilityRumia04()
 			if enemyHealth ~= nil
 			and ((npcEnemy:HasModifier("modifier_item_kafziel_debuff") and nDamage + nKafzielDamage > enemyHealth)
 			or nDamage > enemyHealth) then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia04", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia04:181") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy
 			end
 		end
 	end
@@ -217,10 +222,10 @@ function ConsiderAbilityRumia04()
 				end
 			end
             if highestHPTarget ~= nil and CanCastRumia04OnTarget(highestHPTarget) then
-                return BOT_ACTION_DESIRE_HIGH, highestHPTarget
+                if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia04", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia04:220") end; return BOT_ACTION_DESIRE_HIGH, highestHPTarget
             end
         end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityRumia04", "ability_item_usage_life_stealer.lua:ConsiderAbilityRumia04:224") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 

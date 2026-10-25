@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -28,30 +29,30 @@ function MyItemUsageThink()
 	
 	if ( item_feixiangjian~=nil and item_feixiangjian:IsFullyCastable() )
 	then 
-		castItemFeiXiangJianDesire, castItemFeiXiangJianTarget = ConsiderItemFeiXiangJian( item_feixiangjian )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemFeiXiangJian") end; castItemFeiXiangJianDesire, castItemFeiXiangJianTarget = ConsiderItemFeiXiangJian( item_feixiangjian ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemFeiXiangJianDesire", "ConsiderItemFeiXiangJian") end
 		if ( castItemFeiXiangJianDesire > 0 ) 
 		then
-			npcBot:Action_UseAbilityOnEntity( item_feixiangjian, castItemFeiXiangJianTarget )
+			npcBot:Action_UseAbilityOnEntity( item_feixiangjian, castItemFeiXiangJianTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_feixiangjian, "ability_item_usage_ursa.lua:MyItemUsageThink:34", "Action_UseAbilityOnEntity", castItemFeiXiangJianTarget, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemFeiXiangJianDesire", nil) end) end
 			return
 		end
 	end
 	
 	if ( item_horse_green~=nil and item_horse_green:IsFullyCastable() )
 	then 
-		castItemHorseGreenDesire = ConsiderItemHorseGreen(item_horse_green)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseGreen") end; castItemHorseGreenDesire = ConsiderItemHorseGreen(item_horse_green); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemHorseGreenDesire", "ConsiderItemHorseGreen") end
 		if ( castItemHorseGreenDesire > 0 ) 
 		then
-			npcBot:Action_UseAbility( item_horse_green )
+			npcBot:Action_UseAbility( item_horse_green ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_green, "ability_item_usage_ursa.lua:MyItemUsageThink:44", "Action_UseAbility", nil, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemHorseGreenDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
 	then 
-		castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
 		if ( castItemHorseKingDesire > 0 ) 
 		then
-			npcBot:Action_UseAbility( item_horse_king )
+			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_ursa.lua:MyItemUsageThink:54", "Action_UseAbility", nil, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
 			return
 		end
 	end
@@ -59,22 +60,24 @@ function MyItemUsageThink()
 	if ( item_stun~=nil and item_stun:IsFullyCastable() )
 	then 
 		--print("stun item exist")
-		castItemStunDesire, castItemStunTarget = ConsiderItemStun(item_stun)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; castItemStunDesire, castItemStunTarget = ConsiderItemStun(item_stun); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemStunDesire", "ConsiderItemStun") end
 		if ( castItemStunDesire > 0 ) 
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_stun, castItemStunTarget )
+			npcBot:Action_UseAbilityOnEntity( item_stun, castItemStunTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_stun, "ability_item_usage_ursa.lua:MyItemUsageThink:66", "Action_UseAbilityOnEntity", castItemStunTarget, "ability_item_usage_ursa.lua:MyItemUsageThink:castItemStunDesire", nil) end) end
 			return
 		end
 	end
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
 	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 
 	
 	local npcBot = GetBot()
@@ -88,27 +91,29 @@ function AbilityUsageThink()
 
 	-- Consider using each ability
 
-	cast01Desire = ConsiderAbilityNazrin01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityNazrin01") end; cast01Desire = ConsiderAbilityNazrin01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityNazrin01") end
 	if ( cast01Desire > 0 ) 
 	then
-		npcBot:Action_UseAbility( ability01 )
+		npcBot:Action_UseAbility( ability01 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_ursa.lua:AbilityUsageThink:94", "Action_UseAbility", nil, "ability_item_usage_ursa.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast02Desire, cast02Target = ConsiderAbilityNazrin02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityNazrin02") end; cast02Desire, cast02Target = ConsiderAbilityNazrin02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityNazrin02") end
 	if ( cast02Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnEntity( ability02 , cast02Target)
+		npcBot:Action_UseAbilityOnEntity( ability02 , cast02Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_ursa.lua:AbilityUsageThink:101", "Action_UseAbilityOnEntity", cast02Target, "ability_item_usage_ursa.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-	cast04Desire, cast04Target = ConsiderAbilityNazrin04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityNazrin04") end; cast04Desire, cast04Target = ConsiderAbilityNazrin04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ursa.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityNazrin04") end
 	if ( cast04Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnEntity( ability04 , cast04Target)
+		npcBot:Action_UseAbilityOnEntity( ability04 , cast04Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_ursa.lua:AbilityUsageThink:108", "Action_UseAbilityOnEntity", cast04Target, "ability_item_usage_ursa.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -130,15 +135,15 @@ function ConsiderAbilityNazrin01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() or IsYugi04NoDisplacementActive(npcBot) )
 	then 
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:133") end; return BOT_ACTION_DESIRE_NONE
 	end
 	
 	local nCastRange = 800
 	
-	if ((npcBot:GetActiveMode() == BOT_MODE_ATTACK or 
+	if (((npcBot:GetActiveMode() == BOT_MODE_ATTACK and IsEnemyHeroCandidate(npcBot:GetTarget(), npcBot)) or
 			IsRetreating(npcBot, 'ability_thdotsr_Nazrin01') )
 			and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH ) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:141") end; return BOT_ACTION_DESIRE_HIGH
 	end
 	
 	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, false, BOT_MODE_NONE )
@@ -149,7 +154,7 @@ function ConsiderAbilityNazrin01()
 				or npcFriend:WasRecentlyDamagedByAnyHero( 1.0 )
 				or IsUnderAttack( npcFriend,true )
 				) then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:152") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
@@ -159,17 +164,17 @@ function ConsiderAbilityNazrin01()
 	do
 		if ( npcBot:GetTarget() == npcEnemy and not IsPossibleIllusion( npcEnemy )) 
 		then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:162") end; return BOT_ACTION_DESIRE_HIGH
 		end
 		
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) and not IsPossibleIllusion( npcEnemy )) 
 		then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:167") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 		
 	end
 	
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin01", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin01:172") end; return BOT_ACTION_DESIRE_NONE
 	
 end
 ----------------------------------------------------------------------------------------------------
@@ -181,13 +186,13 @@ function ConsiderAbilityNazrin02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin02", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin02:184") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 	local nRadius = 300
 	if npcBot:GetActiveMode() == BOT_MODE_ATTACK then
-		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nRadius , true, BOT_MODE_NONE )
+		local tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, CachedGetNearbyHeroes( npcBot, nRadius , true, BOT_MODE_NONE ))
 		if #tableNearbyEnemyHeroes > 0 then
-			return BOT_ACTION_DESIRE_HIGH, npcBot
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin02", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin02:190") end; return BOT_ACTION_DESIRE_HIGH, npcBot
 		end
 	end
 	
@@ -200,10 +205,10 @@ function ConsiderAbilityNazrin02()
 			npcFriend:WasRecentlyDamagedByAnyHero( 1.0 ) or
 			IsUnderAttack( npcFriend,true )))
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcFriend
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin02", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin02:203") end; return BOT_ACTION_DESIRE_HIGH, npcFriend
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin02", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin02:206") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -214,7 +219,7 @@ function ConsiderAbilityNazrin04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin04", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin04:217") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 	
 	local nCastRange = 750
@@ -225,9 +230,9 @@ function ConsiderAbilityNazrin04()
 		do
 			if (CanCastNazrin04OnTarget( npcEnemy ) and not IsPossibleIllusion( npcEnemy ))
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin04", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin04:228") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityNazrin04", "ability_item_usage_ursa.lua:ConsiderAbilityNazrin04:232") end; return BOT_ACTION_DESIRE_NONE, nil
 end

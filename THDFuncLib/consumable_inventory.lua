@@ -60,6 +60,9 @@ local PROTECTED_ITEMS = {
 -- Bot 句柄是 userdata，不能可靠地直接增加 Lua 字段；弱键表仍将状态绑定到对应 Bot 生命周期。
 local STATES = setmetatable({}, {__mode = 'k'})
 local inventoryHistory = setmetatable({}, {__mode = 'k'})
+local retryAfter = setmetatable({}, {__mode = 'k'})
+local MAX_REQUEST_WALL_TIME = 24 -- 留出原生30秒硬上限余量，重复Request不能延长。
+local GUARD_BACKOFF = 5
 local backpackBridgeEnabled = false
 
 local function Now()
@@ -202,6 +205,9 @@ local function ReadRequiredBoolean(bot, methodName, ...)
 end
 
 local function IsOrderProtected(bot)
+	-- 背包恢复也有独立回调；跳大确认和灵魂阶段均不可插入换位动作。
+	local actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+	if actions.YuyukoProtected(bot) then return true end
 	local methodNames = {
 		'IsCastingAbility',
 		'IsUsingAbility',
@@ -319,6 +325,7 @@ local function ActivateRequest(bot, request)
 		deadline = request.deadline,
 		castSpec = request.castSpec,
 		requestStartTime = Now(),
+		wallDeadline = RealTime() + MAX_REQUEST_WALL_TIME,
 		originalBackpackSlot = nil,
 		displacedName = nil,
 		displacedHandle = nil,
@@ -338,8 +345,21 @@ local function PromotePending(bot, state)
 	local pending = state and state.pendingRequest or nil
 	BackpackGuard.Release(bot, state)
 	STATES[bot] = nil
-	if pending ~= nil and pending.deadline > Now() then return ActivateRequest(bot, pending) end
+	local retry=retryAfter[bot]
+	if pending ~= nil and pending.deadline > Now()
+	and (not retry or RealTime()>=(retry[pending.itemName] or -90)) then return ActivateRequest(bot, pending) end
 	return nil
+end
+
+local function GuardFailed(bot,state,reason)
+	-- 失去保护后不再强制恢复/换入，与原生整理争用时先退避。
+	retryAfter[bot]=retryAfter[bot] or {}
+	retryAfter[bot][state.itemName]=RealTime()+GUARD_BACKOFF
+	print('[BOT][ConsumableInventory] event=lease_failed pid='..tostring(bot:GetPlayerID())
+		..' item='..tostring(state.itemName)..' reason='..tostring(reason)..' restore=deferred_to_engine')
+	state.pendingRequest=nil
+	PromotePending(bot,state)
+	return false,'lease_'..tostring(reason)
 end
 
 local function BeginRestore(state, reason)
@@ -416,6 +436,8 @@ local function TryRestore(bot, state)
 		return true, 'restore_slot_blocked'
 	end
 
+	local protected,reason=BackpackGuard.Touch(bot,state)
+	if not protected then return GuardFailed(bot,state,reason) end
 	local _, actionOK = CallMethod(bot, 'ActionImmediate_SwapItems', nil, sourceSlot, targetSlot)
 	if not actionOK then return true, 'restore_action_failed' end
 	state.lastRestoreAttempt = now
@@ -430,6 +452,8 @@ function M.Request(bot, itemName, requester, priority, deadline, castSpec)
 
 	local state = STATES[bot]
 	if state == nil then
+		local retry=retryAfter[bot]
+		if retry and RealTime()<(retry[itemName] or -90) then return false,'inventory_backoff' end
 		ActivateRequest(bot, request)
 		return true, 'accepted'
 	end
@@ -475,6 +499,7 @@ function M.MarkCastIssued(bot, requester)
 	local state = STATES[bot]
 	if state == nil or state.restorePending == true then return false, 'idle' end
 	if requester ~= nil and state.requester ~= requester then return false, 'not_owner' end
+	if RealTime()>=(state.wallDeadline or math.huge) then return false,'wall_deadline' end
 	local item, slot = FindLeasedItem(bot, state)
 	if item == nil or slot < MAIN_SLOT_MIN or slot > MAIN_SLOT_MAX then return false, 'item_not_ready' end
 	if not BackpackReady(state,item,slot) then return false,'backpack_cooldown' end
@@ -596,7 +621,9 @@ function M.GetReadyItem(bot, itemName, requester)
 	if state == nil or state.restorePending == true then return nil end
 	if state.castIssuedTime ~= nil or state.castConfirmed == true then return nil end
 	if state.itemName ~= itemName or state.requester ~= requester then return nil end
-	BackpackGuard.Touch(bot, state)
+	if RealTime()>=(state.wallDeadline or math.huge) then return nil end
+	local protected,reason=BackpackGuard.Touch(bot, state)
+	if not protected and (state.originalBackpackSlot~=nil or reason=='busy') then return nil end
 	local item, slot = FindLeasedItem(bot, state)
 	if item == nil or slot < MAIN_SLOT_MIN or slot > MAIN_SLOT_MAX then return nil end
 	if not BackpackReady(state,item,slot) then return nil end
@@ -609,10 +636,12 @@ end
 
 function M.Think(bot)
 	local state = STATES[bot]
-	if state == nil then BackpackGuard.Release(bot); return false, 'idle' end
+	-- 空闲只返回，不释放另一个英雄专属任务持有的租约。
+	if state == nil then return false, 'idle' end
 	local now = Now()
+	if RealTime()>=(state.wallDeadline or math.huge) then return GuardFailed(bot,state,'wall_deadline') end
 	-- 换入前续租，覆盖冷却、消耗确认及恢复；死亡由桥接释放，停止Think也会原生过期。
-	BackpackGuard.Touch(bot, state)
+	local guardOK,guardReason=BackpackGuard.Touch(bot, state)
 
 	if state.restorePending == true then return TryRestore(bot, state) end
 	if now >= state.deadline then
@@ -630,6 +659,7 @@ function M.Think(bot)
 	end
 
 	if castStatus ~= nil then return true, castStatus end
+	if state.originalBackpackSlot~=nil and not guardOK then return GuardFailed(bot,state,guardReason) end
 
 	if state.bridgeAttemptTime ~= nil then
 		if DidBridgeSucceed(bot, state) then
@@ -692,6 +722,7 @@ function M.Think(bot)
 		if issued then return true, reason end
 	end
 
+	if not guardOK then return GuardFailed(bot,state,guardReason) end
 	local mainSlot = FindMainSlotForLease(bot, state)
 	if mainSlot < MAIN_SLOT_MIN then return true, 'no_switchable_slot' end
 	local displaced = GetItemAt(bot, mainSlot)

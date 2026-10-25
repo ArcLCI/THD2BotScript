@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 local FlandreUltimate = require(GetScriptDirectory() .. "/THDFuncLib/heroes/flandre/flandre_ultimate")
@@ -240,23 +241,23 @@ local function ConsiderDragonStar(bot, enemies)
 	or not item:IsFullyCastable()
 	or bot:HasModifier(DRAGON_STAR_MODIFIER)
 	then
-		return false
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderDragonStar", "ability_item_usage_naga_siren.lua:ConsiderDragonStar:243") end; return false
 	end
 	local ultimateTarget = FlandreUltimate.GetLockedTarget(bot)
 	if FlandreUltimate.IsActive(bot)
 	and IsValidEnemyHero(ultimateTarget)
 	and GetUnitToUnitDistance(bot, ultimateTarget) <= WINGS_CHASE_RANGE
 	then
-		bot:Action_UseAbility(item)
-		return true
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:ConsiderDragonStar:250", "Action_UseAbility", nil, nil, nil) end) end
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderDragonStar", "ability_item_usage_naga_siren.lua:ConsiderDragonStar:251") end; return true
 	end
 
 	if J.IsSeriouslyRetreating(bot)
 	and bot:WasRecentlyDamagedByAnyHero(2.0)
 	and CountNearbyEnemies(bot, enemies, 1000) > 0
 	then
-		bot:Action_UseAbility(item)
-		return true
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:ConsiderDragonStar:258", "Action_UseAbility", nil, nil, nil) end) end
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderDragonStar", "ability_item_usage_naga_siren.lua:ConsiderDragonStar:259") end; return true
 	end
 
 	if (J.IsGoingOnSomeone(bot) or J.IsInTeamFight(bot, 1200))
@@ -264,11 +265,11 @@ local function ConsiderDragonStar(bot, enemies)
 	and CountNearbyEnemies(bot, enemies, 750) > 0
 	and (CountNearbyEnemies(bot, enemies, 1200) >= 2 or J.GetHP(bot) < 0.65)
 	then
-		bot:Action_UseAbility(item)
-		return true
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:ConsiderDragonStar:267", "Action_UseAbility", nil, nil, nil) end) end
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderDragonStar", "ability_item_usage_naga_siren.lua:ConsiderDragonStar:268") end; return true
 	end
 
-	return false
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderDragonStar", "ability_item_usage_naga_siren.lua:ConsiderDragonStar:271") end; return false
 end
 
 local function GetReadyWings()
@@ -317,7 +318,7 @@ end
 local function TryUseWings(bot, enemies)
 	local item = GetReadyWings()
 	if item == nil or not ShouldUseWings(bot, enemies) then return false end
-	bot:Action_UseAbility(item)
+	bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:TryUseWings:320", "Action_UseAbility", nil, nil, nil) end) end
 	return true
 end
 
@@ -399,21 +400,21 @@ local function TryUseUltimateJump(bot, enemies)
 	if target == nil or not FlandreUltimate.SetLockedTarget(bot, target) then return false end
 
 	-- 大招命中次数受持续时间限制，跳到后排或残血目标身边后由大招模式继续攻击。
-	bot:Action_UseAbilityOnLocation(item, target:GetLocation())
+	bot:Action_UseAbilityOnLocation(item, target:GetLocation()); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:TryUseUltimateJump:402", "Action_UseAbilityOnLocation", nil, nil, nil) end) end
 	return true
 end
 
 local function TryUseDirectedJump(bot)
 	local item = GetReadyDirectedJump()
 	if item == nil then return false end
-	local desire, location = ConsiderItemJump(item, 100, 600, GetDirectedJumpRange(item))
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemJump") end; local desire, location = ConsiderItemJump(item, 100, 600, GetDirectedJumpRange(item)); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_naga_siren.lua:TryUseDirectedJump:desire", "ConsiderItemJump") end
 	if desire == nil
 	or desire <= BOT_ACTION_DESIRE_NONE
 	or not IsSafeJumpLocation(location)
 	then
 		return false
 	end
-	bot:Action_UseAbilityOnLocation(item, location)
+	bot:Action_UseAbilityOnLocation(item, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_naga_siren.lua:TryUseDirectedJump:416", "Action_UseAbilityOnLocation", location, nil, nil) end) end
 	return true
 end
 
@@ -423,7 +424,7 @@ local function TryUseTrinity()
 	and item:IsFullyCastable()
 	and ConsiderItemShield(item) > BOT_ACTION_DESIRE_NONE
 	then
-		GetBot():Action_UseAbility(item)
+		GetBot():Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(GetBot(), item, "ability_item_usage_naga_siren.lua:TryUseTrinity:426", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	return false
@@ -440,7 +441,7 @@ end
 
 local function ConsiderMirrorImage(bot, ability, enemies)
 	if bot:IsSilenced() or not IsAbilityReady(ability) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:443") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local target = GetProperEnemyHero(bot)
@@ -448,7 +449,7 @@ local function ConsiderMirrorImage(bot, ability, enemies)
 	and target ~= nil
 	and GetUnitToUnitDistance(bot, target) <= MIRROR_COMBAT_RANGE
 	then
-		return BOT_ACTION_DESIRE_VERYHIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:451") end; return BOT_ACTION_DESIRE_VERYHIGH
 	end
 
 	if bot:GetActiveMode() == BOT_MODE_LANING and J.GetMP(bot) >= 0.45 then
@@ -458,7 +459,7 @@ local function ConsiderMirrorImage(bot, ability, enemies)
 				or (bot:GetAttackTarget() == enemy
 					and GetUnitToUnitDistance(bot, enemy) <= bot:GetAttackRange() + 150))
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:461") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
@@ -467,11 +468,11 @@ local function ConsiderMirrorImage(bot, ability, enemies)
 	and CountNearbyEnemies(bot, enemies, MIRROR_RETREAT_RANGE) > 0
 	and (J.IsSeriouslyRetreating(bot, 'naga_siren_mirror_image') or J.GetHP(bot) < 0.45)
 	then
-		return BOT_ACTION_DESIRE_VERYHIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:470") end; return BOT_ACTION_DESIRE_VERYHIGH
 	end
 
 	if J.IsDoingRoshan(bot) and J.IsRoshan(J.GetProperTarget(bot)) then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:474") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
 	local mode = bot:GetActiveMode()
@@ -479,10 +480,10 @@ local function ConsiderMirrorImage(bot, ability, enemies)
 	and (mode == BOT_MODE_FARM or J.IsPushing(bot) or J.IsDefending(bot))
 	and GetNearbyFarmUnitCount(bot, 800) >= 4
 	then
-		return BOT_ACTION_DESIRE_MODERATE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:482") end; return BOT_ACTION_DESIRE_MODERATE
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMirrorImage", "ability_item_usage_naga_siren.lua:ConsiderMirrorImage:485") end; return BOT_ACTION_DESIRE_NONE
 end
 
 local function GetUltimateTarget(bot, enemies)
@@ -508,11 +509,11 @@ local function ConsiderUltimateEmergency(bot, ability, enemies)
 	or not IsAbilityReady(ability)
 	or bot:HasModifier("modifier_thdots_flandre_04_multi")
 	then
-		return BOT_ACTION_DESIRE_NONE, nil, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateEmergency", "ability_item_usage_naga_siren.lua:ConsiderUltimateEmergency:511") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 	end
 	-- 至少回收两个分身才值得消耗大招，紧急分支也不能绕过此限制。
 	if #GetOwnedIllusions(bot, ULTIMATE_ILLUSION_RANGE) < MIN_ULTIMATE_ILLUSIONS then
-		return BOT_ACTION_DESIRE_NONE, nil, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateEmergency", "ability_item_usage_naga_siren.lua:ConsiderUltimateEmergency:515") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 	end
 
 	if J.GetHP(bot) < 0.35 and J.IsSeriouslyRetreating(bot, 'ability_thdots_flandre04') then
@@ -520,7 +521,7 @@ local function ConsiderUltimateEmergency(bot, ability, enemies)
 			if GetUnitToUnitDistance(bot, enemy) <= 800
 			and bot:WasRecentlyDamagedByHero(enemy, 2.0)
 			then
-				return BOT_ACTION_DESIRE_ABSOLUTE, enemy, "retreat"
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateEmergency", "ability_item_usage_naga_siren.lua:ConsiderUltimateEmergency:523") end; return BOT_ACTION_DESIRE_ABSOLUTE, enemy, "retreat"
 			end
 		end
 	end
@@ -532,11 +533,11 @@ local function ConsiderUltimateEmergency(bot, ability, enemies)
 			and distance <= 900
 			and not target:IsFacingLocation(bot:GetLocation(), 120)
 		if J.GetHP(target) <= 0.25 or escaping then
-			return BOT_ACTION_DESIRE_ABSOLUTE, target, J.GetHP(target) <= 0.25 and "finish" or "chase"
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateEmergency", "ability_item_usage_naga_siren.lua:ConsiderUltimateEmergency:535") end; return BOT_ACTION_DESIRE_ABSOLUTE, target, J.GetHP(target) <= 0.25 and "finish" or "chase"
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateEmergency", "ability_item_usage_naga_siren.lua:ConsiderUltimateEmergency:539") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 end
 
 local function ConsiderUltimateNormal(bot, ability, enemies)
@@ -544,15 +545,15 @@ local function ConsiderUltimateNormal(bot, ability, enemies)
 	or not IsAbilityReady(ability)
 	or bot:HasModifier("modifier_thdots_flandre_04_multi")
 	then
-		return BOT_ACTION_DESIRE_NONE, nil, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:547") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 	end
 
 	local illusions = GetOwnedIllusions(bot, ULTIMATE_ILLUSION_RANGE)
 	if #illusions < MIN_ULTIMATE_ILLUSIONS then
-		return BOT_ACTION_DESIRE_NONE, nil, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:552") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 	end
 	if DotaTime() - lastMirrorCastTime < MIRROR_SETUP_TIME then
-		return BOT_ACTION_DESIRE_NONE, nil, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:555") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 	end
 
 	local target = GetUltimateTarget(bot, enemies)
@@ -560,25 +561,25 @@ local function ConsiderUltimateNormal(bot, ability, enemies)
 	if nearbyEnemyCount >= 2
 	and (J.IsGoingOnSomeone(bot) or J.IsInTeamFight(bot, 1200))
 	then
-		return BOT_ACTION_DESIRE_VERYHIGH, target, "teamfight"
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:563") end; return BOT_ACTION_DESIRE_VERYHIGH, target, "teamfight"
 	end
 
 	if target ~= nil and J.IsGoingOnSomeone(bot) then
 		local distance = GetUnitToUnitDistance(bot, target)
 		if distance <= bot:GetAttackRange() + 350 then
-			return BOT_ACTION_DESIRE_HIGH, target, "engage"
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:569") end; return BOT_ACTION_DESIRE_HIGH, target, "engage"
 		end
 		if J.GetHP(target) <= 0.45 and distance <= bot:GetAttackRange() + 200 then
-			return BOT_ACTION_DESIRE_HIGH, target, "finish"
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:572") end; return BOT_ACTION_DESIRE_HIGH, target, "finish"
 		end
 		if bot:HasModifier("modifier_item_wanbaochui")
 		and distance <= bot:GetAttackRange() + 150
 		then
-			return BOT_ACTION_DESIRE_HIGH, target, "engage"
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:577") end; return BOT_ACTION_DESIRE_HIGH, target, "engage"
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimateNormal", "ability_item_usage_naga_siren.lua:ConsiderUltimateNormal:581") end; return BOT_ACTION_DESIRE_NONE, nil, nil
 end
 
 local function TryUseHorseKing()
@@ -587,7 +588,7 @@ local function TryUseHorseKing()
 	and item:IsFullyCastable()
 	and ConsiderItemHorseKing(item) > BOT_ACTION_DESIRE_NONE
 	then
-		GetBot():Action_UseAbility(item)
+		GetBot():Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(GetBot(), item, "ability_item_usage_naga_siren.lua:TryUseHorseKing:590", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	return false
@@ -599,13 +600,15 @@ local function TryUseHorseRed()
 	and item:IsFullyCastable()
 	and ConsiderItemHorseRed(item) > BOT_ACTION_DESIRE_NONE
 	then
-		GetBot():Action_UseAbility(item)
+		GetBot():Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(GetBot(), item, "ability_item_usage_naga_siren.lua:TryUseHorseRed:602", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	return false
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	if not IsBotAwake() then return end
 
 	local bot = GetBot()
@@ -615,7 +618,7 @@ function AbilityUsageThink()
 
 	-- Action_UseAbility 会替换普通移动/攻击命令，使镜像能在弹道命中前完成失去目标。
 	if CanUseEmergencyMirror(bot, mirrorImage) and HasIncomingTrackingThreat(bot) then
-		bot:Action_UseAbility(mirrorImage)
+		bot:Action_UseAbility(mirrorImage); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, mirrorImage, "ability_item_usage_naga_siren.lua:AbilityUsageThink:618", "Action_UseAbility", nil, nil, nil) end) end
 		lastMirrorCastTime = DotaTime()
 		return
 	end
@@ -633,28 +636,28 @@ function AbilityUsageThink()
 		if TryUseWings(bot, enemies) then return end
 		if TryUseHorseKing() then return end
 		if TryUseHorseRed() then return end
-		ConsiderNeutralItems()
+		if ConsiderNeutralItems() then return end
 		return
 	end
 
-	local desire, target, reason = ConsiderUltimateEmergency(bot, ultimate, enemies)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderUltimateEmergency") end; local desire, target, reason = ConsiderUltimateEmergency(bot, ultimate, enemies); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", "ConsiderUltimateEmergency") end
 	if desire > BOT_ACTION_DESIRE_NONE then
 		FlandreUltimate.BeginCast(bot, ultimate, target, reason, GetExpectedUltimateAttackCount(bot, ultimate))
-		bot:Action_UseAbility(ultimate)
+		bot:Action_UseAbility(ultimate); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ultimate, "ability_item_usage_naga_siren.lua:AbilityUsageThink:643", "Action_UseAbility", nil, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
-	desire = ConsiderMirrorImage(bot, mirrorImage, enemies)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderMirrorImage") end; desire = ConsiderMirrorImage(bot, mirrorImage, enemies); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", "ConsiderMirrorImage") end
 	if desire > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbility(mirrorImage)
+		bot:Action_UseAbility(mirrorImage); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, mirrorImage, "ability_item_usage_naga_siren.lua:AbilityUsageThink:649", "Action_UseAbility", nil, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", nil) end) end
 		lastMirrorCastTime = DotaTime()
 		return
 	end
 
-	desire, target, reason = ConsiderUltimateNormal(bot, ultimate, enemies)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderUltimateNormal") end; desire, target, reason = ConsiderUltimateNormal(bot, ultimate, enemies); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", "ConsiderUltimateNormal") end
 	if desire > BOT_ACTION_DESIRE_NONE then
 		FlandreUltimate.BeginCast(bot, ultimate, target, reason, GetExpectedUltimateAttackCount(bot, ultimate))
-		bot:Action_UseAbility(ultimate)
+		bot:Action_UseAbility(ultimate); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ultimate, "ability_item_usage_naga_siren.lua:AbilityUsageThink:657", "Action_UseAbility", nil, "ability_item_usage_naga_siren.lua:AbilityUsageThink:desire", nil) end) end
 		return
 	end
 
@@ -664,7 +667,9 @@ function AbilityUsageThink()
 	if TryUseHorseRed() then return end
 
 	-- 中立物品放在末尾，之后不再提交任何 action。
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 if FLANDRE_BOT_TEST_EXPORTS then

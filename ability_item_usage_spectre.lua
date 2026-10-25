@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -15,7 +16,6 @@ local DRAGON_MODIFIER = "modifier_item_dragon_star_buff"
 local HORSE_KING_MODIFIER = "modifier_item_horse_king_open"
 local ACTION_GUARD_TIME = 0.05
 local DELAYED_DRAGON_WINDOW = 5.25
-local NITORI02_PREDICTION = 1.15
 local NITORI02_LENGTH = 1200
 local NITORI02_HALF_WIDTH = 200
 
@@ -95,17 +95,17 @@ local function MarkItemAction(bot)
 end
 
 local function UseAbility(bot, ability)
-	bot:Action_UseAbility(ability)
+	bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_spectre.lua:UseAbility:97", "Action_UseAbility", nil, nil, nil) end) end
 	bot.nitoriLastCombatActionTime = DotaTime()
 end
 
 local function UseAbilityOnEntity(bot, ability, target)
-	bot:Action_UseAbilityOnEntity(ability, target)
+	bot:Action_UseAbilityOnEntity(ability, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_spectre.lua:UseAbilityOnEntity:102", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	bot.nitoriLastCombatActionTime = DotaTime()
 end
 
 local function UseAbilityOnLocation(bot, ability, location)
-	bot:Action_UseAbilityOnLocation(ability, location)
+	bot:Action_UseAbilityOnLocation(ability, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_spectre.lua:UseAbilityOnLocation:107", "Action_UseAbilityOnLocation", location, nil, nil) end) end
 	bot.nitoriLastCombatActionTime = DotaTime()
 end
 
@@ -114,7 +114,7 @@ local function WasItemActionJustIssued(bot)
 end
 
 local function UseNoTargetItem(bot, item)
-	bot:Action_UseAbility(item)
+	bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_spectre.lua:UseNoTargetItem:116", "Action_UseAbility", nil, nil, nil) end) end
 	MarkItemAction(bot)
 	return true
 end
@@ -131,7 +131,7 @@ local function TryUseYukkuri(bot, enemies, profile, interruptOnly)
 		and not IsHardDisabled(enemy)
 		and (SafeCall(enemy, "IsChanneling", false) or IsTeleportingSafely(enemy))
 		then
-			bot:Action_UseAbilityOnEntity(item, enemy)
+			bot:Action_UseAbilityOnEntity(item, enemy); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_spectre.lua:TryUseYukkuri:133", "Action_UseAbilityOnEntity", enemy, nil, nil) end) end
 			MarkItemAction(bot)
 			return true
 		end
@@ -144,7 +144,7 @@ local function TryUseYukkuri(bot, enemies, profile, interruptOnly)
 	and GetUnitToUnitDistance(bot, target) <= castRange
 	and not IsHardDisabled(target)
 	then
-		bot:Action_UseAbilityOnEntity(item, target)
+		bot:Action_UseAbilityOnEntity(item, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_spectre.lua:TryUseYukkuri:146", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 		MarkItemAction(bot)
 		return true
 	end
@@ -156,31 +156,16 @@ local function TryUsePomojinlingli(bot, enemies, profile, interruptOnly)
 	local item = IsItemAvailable("item_pomojinlingli")
 	if item == nil or not item:IsFullyCastable() then return false end
 	local castRange = SafeCall(item, "GetCastRange", 750)
-
-	for _, enemy in pairs(enemies) do
-		if IsVisibleRealEnemy(bot, enemy, false)
-		and GetUnitToUnitDistance(bot, enemy) <= castRange
-		and not IsHardDisabled(enemy)
-		and SafeCall(enemy, "IsChanneling", false)
-		and not IsTeleportingSafely(enemy)
-		then
-			bot:Action_UseAbilityOnEntity(item, enemy)
-			MarkItemAction(bot)
-			return true
-		end
-	end
-	if interruptOnly then return false end
-
-	local target = J.GetProperTarget(bot)
-	if J.IsGoingOnSomeone(bot)
-	and bot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH
-	and IsVisibleRealEnemy(bot, target, false)
-	and not IsTeleportingSafely(target)
-	and GetUnitToUnitDistance(bot, target) <= castRange
-	and not IsHardDisabled(target)
-	then
-		-- 先施加沉默与伤害记录，再让后续炮击触发结束时的追加魔法伤害。
-		bot:Action_UseAbilityOnEntity(item, target)
+	-- 保留荷取打断/普通物品两个入口的原顺序与进攻门槛，仅比较候选目标。
+	if not interruptOnly and (not J.IsGoingOnSomeone(bot) or bot:GetActiveModeDesire()<BOT_MODE_DESIRE_HIGH) then return false end
+	local desire,target,reason=ConsiderItemCounterplay(item,{
+		enemies=enemies,castRange=castRange,interruptOnly=interruptOnly,
+		targetFilter=function(enemy) return IsVisibleRealEnemy(bot,enemy,false) and not IsTeleportingSafely(enemy) end,
+	})
+	if desire>0 then
+		bot:Action_UseAbilityOnEntity(item,target)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.FinalSite,bot,item,
+			'ability_item_usage_spectre.lua:TryUsePomojinlingli:counterplay','Action_UseAbilityOnEntity',target,nil,reason) end
 		MarkItemAction(bot)
 		return true
 	end
@@ -267,6 +252,18 @@ local function TryUseActiveItems(bot, enemies, profile, interruptOnly)
 	if TryUseDragonStar(bot, enemies) then return true end
 	if TryUseHorseRed(bot, enemies) then return true end
 	if TryUseHorseKing(bot, enemies) then return true end
+	-- 庭师遗册补充在原物品链尾部，不穿插炮击/推进器的保护阶段。
+	local disarm=IsItemAvailable('item_tingshiyice')
+	if disarm then
+		local desire,target,reason=ConsiderItemCounterplay(disarm,{enemies=enemies})
+		if desire>0 then
+			bot:Action_UseAbilityOnEntity(disarm,target)
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.FinalSite,bot,disarm,
+				'ability_item_usage_spectre.lua:TryUseActiveItems:disarm','Action_UseAbilityOnEntity',target,nil,reason) end
+			MarkItemAction(bot)
+			return true
+		end
+	end
 	return false
 end
 
@@ -358,7 +355,7 @@ local function IsSafeNitori01Landing(bot, ability, towardLocation)
 end
 
 local function ConsiderNitori01(bot, ability, enemies)
-	if not IsCastable(ability) or bot:IsRooted() then return false end
+	if not IsCastable(ability) or bot:IsRooted() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:360") end; return false end
 	local fountain = GetShopLocation(bot:GetTeam(), SHOP_HOME)
 	if J.IsSeriouslyRetreating(bot, NITORI01) and #enemies > 0
 	and bot:IsFacingLocation(fountain, 25)
@@ -373,7 +370,7 @@ local function ConsiderNitori01(bot, ability, enemies)
 		and GetUnitToLocationDistance(closest, endpoint) > GetUnitToUnitDistance(bot, closest) + 250
 		and GetUnitToLocationDistance(bot, endpoint) > math.min(botDistance, 300)
 		then
-			return true
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:375") end; return true
 		end
 	end
 
@@ -382,18 +379,18 @@ local function ConsiderNitori01(bot, ability, enemies)
 	or bot:GetActiveModeDesire() < BOT_MODE_DESIRE_HIGH
 	or not IsVisibleRealEnemy(bot, target, true)
 	then
-		return false
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:384") end; return false
 	end
 	local distance = GetUnitToUnitDistance(bot, target)
-	if distance < 350 or distance > 1150 or not bot:IsFacingLocation(GetLocation(target), 25) then return false end
-	if not IsSafeNitori01Landing(bot, ability, GetLocation(target)) then return false end
+	if distance < 350 or distance > 1150 or not bot:IsFacingLocation(GetLocation(target), 25) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:387") end; return false end
+	if not IsSafeNitori01Landing(bot, ability, GetLocation(target)) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:388") end; return false end
 
 	local minimumHP = GetProfile(bot) == BotProfile.SUPPORT and 0.65 or 0.6
 	if HasScepterPower(bot) and not HasDragonProtection(bot) then
 		minimumHP = 0.8
-		if J.GetAllyCount(bot, 1000) < J.GetEnemyCount(bot, 1000) then return false end
+		if J.GetAllyCount(bot, 1000) < J.GetEnemyCount(bot, 1000) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:393") end; return false end
 	end
-	return GetHP(bot) >= minimumHP
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01", "ability_item_usage_spectre.lua:ConsiderNitori01:395") end; return GetHP(bot) >= minimumHP
 end
 
 local function GetHarvestTarget(bot)
@@ -404,26 +401,26 @@ local function GetHarvestTarget(bot)
 end
 
 local function ConsiderNitori01Harvest(bot, ability, target)
-	if target == nil or not IsCastable(ability) or bot:IsRooted() then return false end
+	if target == nil or not IsCastable(ability) or bot:IsRooted() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:406") end; return false end
 	local distance = GetUnitToUnitDistance(bot, target)
-	if distance < 350 or distance > 1150 then return false end
-	if not bot:IsFacingLocation(GetLocation(target), 25) then return false end
+	if distance < 350 or distance > 1150 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:408") end; return false end
+	if not bot:IsFacingLocation(GetLocation(target), 25) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:409") end; return false end
 	local landingDistance = 333 * GetNitori01Duration(ability)
 	local landing = ProjectLocation(GetLocation(bot), GetLocation(target), landingDistance)
-	if not IsPassable(landing) then return false end
+	if not IsPassable(landing) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:412") end; return false end
 	local highGroundDanger = NitoriCombat.IsEnemyHighGroundTowerDanger(landing, 900)
 		or NitoriCombat.IsEnemyHighGroundTowerDanger(GetLocation(target), 900)
 	local harvestState = bot.thdNitoriHarvestState
-	if highGroundDanger and (harvestState == nil or not harvestState.allowHighGroundHarvest) then return false end
+	if highGroundDanger and (harvestState == nil or not harvestState.allowHighGroundHarvest) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:416") end; return false end
 	local allyCount = J.GetAllyCount(bot, 1000)
 	local enemyCount = J.GetEnemyCount(bot, 1000)
-	if GetHP(bot) < 0.65 or allyCount < enemyCount then return false end
+	if GetHP(bot) < 0.65 or allyCount < enemyCount then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:419") end; return false end
 	if harvestState ~= nil and harvestState.requireTeamFightAdvantage
 	and allyCount + 1 <= enemyCount
 	then
-		return false
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:423") end; return false
 	end
-	return true
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori01Harvest", "ability_item_usage_spectre.lua:ConsiderNitori01Harvest:425") end; return true
 end
 
 local function MarkHarvestLaunched(bot)
@@ -445,19 +442,21 @@ local function DistanceToRaySegment(point, origin, endpoint)
 	return math.sqrt(dx * dx + dy * dy), t
 end
 
-local function GetPredictedLocation(unit)
-	local predicted = SafeCall(unit, "GetExtrapolatedLocation", nil, NITORI02_PREDICTION)
+local function GetPredictedLocation(bot, ability, unit)
+	-- 蓄力已移入原生前摇；预测使用技能查询值和实际弹道速度，不保留固定自晕时长。
+	local delay = SafeCall(ability, "GetCastPoint", 1.0) + GetUnitToUnitDistance(bot, unit) / 7500
+	local predicted = SafeCall(unit, "GetExtrapolatedLocation", nil, delay)
 	return predicted or GetLocation(unit)
 end
 
-local function GetLineCandidates(bot, profile)
+local function GetLineCandidates(bot, profile, ability)
 	local candidates = {}
 	local function AddUnits(list, weight, kind)
 		for _, unit in pairs(list or {}) do
 			if unit ~= nil and SafeCall(unit, "IsAlive", true) and SafeCall(unit, "CanBeSeen", true)
 			and GetUnitToUnitDistance(bot, unit) <= NITORI02_LENGTH + 100
 			then
-				table.insert(candidates, {unit = unit, location = GetPredictedLocation(unit), weight = weight, kind = kind})
+				table.insert(candidates, {unit = unit, location = GetPredictedLocation(bot, ability, unit), weight = weight, kind = kind})
 			end
 		end
 	end
@@ -537,8 +536,8 @@ local function FindLaningNitori02Target(bot, candidates, profile)
 end
 
 local function ConsiderNitori02(bot, ability, profile)
-	if not IsCastable(ability) or bot:HasModifier(FLIGHT_MODIFIER) then return nil end
-	local candidates = GetLineCandidates(bot, profile)
+	if not IsCastable(ability) or bot:HasModifier(FLIGHT_MODIFIER) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:541") end; return nil end
+	local candidates = GetLineCandidates(bot, profile, ability)
 	if profile == BotProfile.SUPPORT and J.IsPushing(bot)
 	and GetMP(bot) >= 0.35 and #GetVisibleEnemies(bot, NITORI02_LENGTH, false) == 0
 	then
@@ -551,7 +550,7 @@ local function ConsiderNitori02(bot, ability, profile)
 			end
 		end
 		-- 法术路线拥有额外基础回蓝，安全推进时主动用炮击同时压塔和清理塔前单位。
-		if buildingEndpoint ~= nil then return buildingEndpoint end
+		if buildingEndpoint ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:555") end; return buildingEndpoint end
 	end
 	local bestEndpoint, bestScore, bestHits = nil, 0, nil
 	for _, candidate in pairs(candidates) do
@@ -559,13 +558,13 @@ local function ConsiderNitori02(bot, ability, profile)
 		local score, hits = ScoreNitori02Line(bot, endpoint, candidates)
 		if score > bestScore then bestEndpoint, bestScore, bestHits = endpoint, score, hits end
 	end
-	if bestEndpoint == nil then return nil end
+	if bestEndpoint == nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:563") end; return nil end
 
 	for index, hit in ipairs(bestHits) do
 		if hit.candidate.kind == "hero"
 		and J.CanKillTarget(hit.candidate.unit, GetNitori02Damage(bot, ability, index - 1), DAMAGE_TYPE_MAGICAL)
 		then
-			return bestEndpoint
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:569") end; return bestEndpoint
 		end
 	end
 	if J.IsSeriouslyRetreating(bot, NITORI02) then
@@ -576,25 +575,25 @@ local function ConsiderNitori02(bot, ability, profile)
 			end
 		end
 		-- 近身时一秒自晕比减速更危险，撤退路径不强行蓄力。
-		if closestDistance >= 450 then return bestEndpoint end
-		return nil
+		if closestDistance >= 450 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:580") end; return bestEndpoint end
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:581") end; return nil
 	end
 	local laningTarget = FindLaningNitori02Target(bot, candidates, profile)
-	if laningTarget ~= nil then return laningTarget end
+	if laningTarget ~= nil then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:584") end; return laningTarget end
 	if profile == BotProfile.SUPPORT and GetMP(bot) >= 0.35
 	and (J.IsInTeamFight(bot, 1200) or J.IsGoingOnSomeone(bot))
 	then
 		for _, hit in ipairs(bestHits) do
-			if hit.candidate.kind == "hero" then return bestEndpoint end
+			if hit.candidate.kind == "hero" then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:589") end; return bestEndpoint end
 		end
 	end
-	if bestScore >= 8 and (J.IsInTeamFight(bot, 1200) or J.IsGoingOnSomeone(bot)) then return bestEndpoint end
+	if bestScore >= 8 and (J.IsInTeamFight(bot, 1200) or J.IsGoingOnSomeone(bot)) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:592") end; return bestEndpoint end
 	local creepHits = 0
 	for _, hit in ipairs(bestHits) do if hit.candidate.kind == "creep" then creepHits = creepHits + 1 end end
 	local clearThreshold = profile == BotProfile.SUPPORT and 3 or 4
 	local clearMana = profile == BotProfile.SUPPORT and 0.4 or 0.55
-	if creepHits >= clearThreshold and GetMP(bot) >= clearMana then return bestEndpoint end
-	return nil
+	if creepHits >= clearThreshold and GetMP(bot) >= clearMana then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:597") end; return bestEndpoint end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori02", "ability_item_usage_spectre.lua:ConsiderNitori02:598") end; return nil
 end
 
 local function GetNitori03Damage(bot, ability)
@@ -602,26 +601,26 @@ local function GetNitori03Damage(bot, ability)
 end
 
 local function ConsiderNitori03(bot, ability, enemies, inFlight)
-	if not IsCastable(ability) then return false end
+	if not IsCastable(ability) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:606") end; return false end
 	local closeHeroes = {}
 	for _, enemy in pairs(enemies) do
 		if GetUnitToUnitDistance(bot, enemy) <= 250 then table.insert(closeHeroes, enemy) end
 	end
 	for _, enemy in pairs(closeHeroes) do
-		if J.CanKillTarget(enemy, GetNitori03Damage(bot, ability), DAMAGE_TYPE_MAGICAL) then return true end
+		if J.CanKillTarget(enemy, GetNitori03Damage(bot, ability), DAMAGE_TYPE_MAGICAL) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:612") end; return true end
 	end
-	if #closeHeroes > 0 and (inFlight or J.IsInTeamFight(bot, 700) or J.IsSeriouslyRetreating(bot, NITORI03)) then return true end
+	if #closeHeroes > 0 and (inFlight or J.IsInTeamFight(bot, 700) or J.IsSeriouslyRetreating(bot, NITORI03)) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:614") end; return true end
 	if #closeHeroes > 0 and IsLaningPressureWindow(bot)
 	and GetMP(bot) >= 0.55 and GetHP(bot) >= 0.55
 	and not bot:WasRecentlyDamagedByAnyHero(2.0)
 	and #SafeCall(bot, "GetNearbyTowers", {}, 700, true) == 0
 	then
 		-- 敌人主动贴近时用近身反应压血线，保留足够蓝量并避开敌塔反打。
-		return true
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:621") end; return true
 	end
 	local creeps = SafeCall(bot, "GetNearbyLaneCreeps", {}, 250, true)
-	if #creeps >= 3 and GetMP(bot) >= 0.45 then return true end
-	return false
+	if #creeps >= 3 and GetMP(bot) >= 0.45 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:624") end; return true end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderNitori03", "ability_item_usage_spectre.lua:ConsiderNitori03:625") end; return false
 end
 
 local function GetExpectedFunnelCount(bot, ability)
@@ -685,6 +684,8 @@ local function TryUseHarvestNitori03(bot, ability, target)
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
 	if bot == nil or not SafeCall(bot, "IsAlive", true) then return end
 	if type(ObserveAbilityUsageTask) == 'function' then
@@ -726,7 +727,7 @@ function AbilityUsageThink()
 			UseAbility(bot, ability03)
 			return
 		end
-		if ConsiderNeutralItems ~= nil then ConsiderNeutralItems() end
+		if ConsiderNeutralItems ~= nil and ConsiderNeutralItems() then return end
 		return
 	end
 
@@ -761,7 +762,7 @@ function AbilityUsageThink()
 			UseAbilityOnEntity(bot, ability04, spellUltimateTarget)
 			return
 		end
-		local spellLineTarget = ConsiderNitori02(bot, ability02, profile)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderNitori02") end; local spellLineTarget = ConsiderNitori02(bot, ability02, profile); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_spectre.lua:AbilityUsageThink:spellLineTarget", "ConsiderNitori02") end
 		if spellLineTarget ~= nil then
 			UseAbilityOnLocation(bot, ability02, spellLineTarget)
 			return
@@ -777,7 +778,7 @@ function AbilityUsageThink()
 			UseAbility(bot, ability01)
 			return
 		end
-		if ConsiderNeutralItems ~= nil then ConsiderNeutralItems() end
+		if ConsiderNeutralItems ~= nil and ConsiderNeutralItems() then return end
 		return
 	end
 	if ConsiderNitori01(bot, ability01, enemies) then
@@ -789,7 +790,7 @@ function AbilityUsageThink()
 		UseAbilityOnEntity(bot, ability04, ultimateTarget)
 		return
 	end
-	local lineTarget = ConsiderNitori02(bot, ability02, profile)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderNitori02") end; local lineTarget = ConsiderNitori02(bot, ability02, profile); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_spectre.lua:AbilityUsageThink:lineTarget", "ConsiderNitori02") end
 	if lineTarget ~= nil then
 		UseAbilityOnLocation(bot, ability02, lineTarget)
 		return
@@ -798,7 +799,9 @@ function AbilityUsageThink()
 		UseAbility(bot, ability03)
 		return
 	end
-	if ConsiderNeutralItems ~= nil then ConsiderNeutralItems() end
+	if ConsiderNeutralItems ~= nil and ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 if NITORI_BOT_TEST_EXPORTS then

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -9,6 +10,8 @@ cast03Desire = 0
 cast04Desire = 0
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
@@ -23,35 +26,38 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_marisa04" )
 
 	-- Consider using each ability
-	cast01Desire, cast01Location = ConsiderAbilityMarisa01()
-	cast02Desire, cast02Location = ConsiderAbilityMarisa02()
-	cast03Desire = ConsiderAbilityMarisa03()
-	cast04Desire, cast04Location = ConsiderAbilityMarisa04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMarisa01") end; cast01Desire, cast01Location = ConsiderAbilityMarisa01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityMarisa01") end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMarisa02") end; cast02Desire, cast02Location = ConsiderAbilityMarisa02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityMarisa02") end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMarisa03") end; cast03Desire = ConsiderAbilityMarisa03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityMarisa03") end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMarisa04") end; cast04Desire, cast04Location = ConsiderAbilityMarisa04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityMarisa04") end
 
 	if ( cast01Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnLocation( ability01, cast01Location )
+		npcBot:Action_UseAbilityOnLocation( ability01, cast01Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:33", "Action_UseAbilityOnLocation", cast01Location, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
 	if ( cast02Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location )
+		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:39", "Action_UseAbilityOnLocation", cast02Location, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
 	if ( cast03Desire > 0 ) 
 	then
-		npcBot:Action_UseAbility( ability03 )
+		npcBot:Action_UseAbility( ability03 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:45", "Action_UseAbility", nil, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
 	if ( cast04Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location )
+		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:51", "Action_UseAbilityOnLocation", cast04Location, "ability_item_usage_crystal_maiden.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	if ConsiderNeutralItems() then return end
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -82,7 +88,7 @@ function ConsiderAbilityMarisa01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa01", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa01:85") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	-- Get some of its values
@@ -98,7 +104,7 @@ function ConsiderAbilityMarisa01()
 			then
 				if ( CanCastMarisa01OnTarget( npcEnemy ) ) 
 				then
-					return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa01", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa01:101") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
 				end
 			end
 		end
@@ -114,14 +120,14 @@ function ConsiderAbilityMarisa01()
 
 		if ( npcTarget ~= nil ) 
 		then
-			if ( CanCastMarisa01OnTarget( npcTarget ) )
+			if ( CanCastMarisa01OnTarget( npcTarget ) and not IsPossibleIllusion(npcTarget) )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa01", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa01:119") end; return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa01", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa01:124") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -133,7 +139,7 @@ function ConsiderAbilityMarisa02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa02", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa02:136") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	-- Get some of its values
@@ -146,7 +152,7 @@ function ConsiderAbilityMarisa02()
 		local locationAoE = CachedFindAoELocation( npcBot, 1, true, false, npcBot:GetLocation(), nCastRange, nRadius, 0, nDamage )
 
 		if ( locationAoE.count >= 3 ) then
-			return BOT_ACTION_DESIRE_LOW, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa02", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa02:149") end; return BOT_ACTION_DESIRE_LOW, locationAoE.targetloc
 		end
 	end
 
@@ -160,7 +166,7 @@ function ConsiderAbilityMarisa02()
 			then
 				if ( CanCastMarisa02OnTarget( npcEnemy ) ) 
 				then
-					return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa02", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa02:163") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
 				end
 			end
 		end
@@ -176,14 +182,14 @@ function ConsiderAbilityMarisa02()
 
 		if ( npcTarget ~= nil ) 
 		then
-			if ( CanCastMarisa02OnTarget( npcTarget ) )
+			if ( CanCastMarisa02OnTarget( npcTarget ) and not IsPossibleIllusion(npcTarget) )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa02", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa02:181") end; return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa02", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa02:186") end; return BOT_ACTION_DESIRE_NONE, 0
 
 end
 
@@ -197,7 +203,7 @@ function ConsiderAbilityMarisa03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa03", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa03:200") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Get some of its values
@@ -215,7 +221,7 @@ function ConsiderAbilityMarisa03()
 			then
 				if ( CanCastMarisa03OnTarget( npcEnemy ) ) 
 				then
-					return BOT_ACTION_DESIRE_MODERATE
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa03", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa03:218") end; return BOT_ACTION_DESIRE_MODERATE
 				end
 			end
 		end
@@ -231,14 +237,14 @@ function ConsiderAbilityMarisa03()
 
 		if ( npcTarget ~= nil ) 
 		then
-			if ( CanCastMarisa03OnTarget( npcTarget ) )
+			if ( CanCastMarisa03OnTarget( npcTarget ) and not IsPossibleIllusion(npcTarget) )
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa03", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa03:236") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa03", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa03:241") end; return BOT_ACTION_DESIRE_NONE, 0
 
 end
 
@@ -251,7 +257,7 @@ function ConsiderAbilityMarisa04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa04", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa04:254") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	-- Get some of its values
@@ -269,7 +275,7 @@ function ConsiderAbilityMarisa04()
 			then
 				if ( CanCastMarisa04OnTarget( npcEnemy ) ) 
 				then
-					return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa04", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa04:272") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
 				end
 			end
 		end
@@ -285,14 +291,14 @@ function ConsiderAbilityMarisa04()
 
 		if ( npcTarget ~= nil ) 
 		then
-			if ( CanCastMarisa04OnTarget( npcTarget ) )
+			if ( CanCastMarisa04OnTarget( npcTarget ) and not IsPossibleIllusion(npcTarget) )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa04", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa04:290") end; return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMarisa04", "ability_item_usage_crystal_maiden.lua:ConsiderAbilityMarisa04:295") end; return BOT_ACTION_DESIRE_NONE, 0
 
 end
 

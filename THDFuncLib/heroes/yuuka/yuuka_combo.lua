@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local YuukaUnits = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuuka/yuuka_units')
 
@@ -240,7 +241,7 @@ function YuukaCombo.Think(bot)
 	local abilities = GetAbilities(bot)
 	if state.stage == "plant" then
 		if not IsCastable(abilities.ex) then Clear(bot) return false end
-		bot:Action_UseAbility(abilities.ex)
+		bot:Action_UseAbility(abilities.ex); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilities.ex, "THDFuncLib/heroes/yuuka/yuuka_combo.lua:YuukaCombo.Think:243", "Action_UseAbility", nil, nil, nil) end) end
 		state.stage = "cast_ultimate"
 		state.nextActionTime = DotaTime() + 0.3
 		state.stageDeadline = DotaTime() + 1.4
@@ -251,7 +252,7 @@ function YuukaCombo.Think(bot)
 	if state.stage == "cast_ultimate" then
 		if IsCastable(abilities.ultimate) then
 			-- EX 花固定生成在本体前方 100；对当前位置施法即可由游戏侧在 250 范围内锁定。
-			bot:Action_UseAbilityOnLocation(abilities.ultimate, bot:GetLocation())
+			bot:Action_UseAbilityOnLocation(abilities.ultimate, bot:GetLocation()); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilities.ultimate, "THDFuncLib/heroes/yuuka/yuuka_combo.lua:YuukaCombo.Think:254", "Action_UseAbilityOnLocation", nil, nil, nil) end) end
 			state.stage = "wait_illusion"
 			state.nextActionTime = DotaTime() + 0.3
 			state.stageDeadline = DotaTime() + 1.5
@@ -280,7 +281,7 @@ function YuukaCombo.Think(bot)
 			Clear(bot)
 			return false
 		end
-		bot:Action_UseAbilityOnEntity(abilities.two, state.target)
+		bot:Action_UseAbilityOnEntity(abilities.two, state.target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilities.two, "THDFuncLib/heroes/yuuka/yuuka_combo.lua:YuukaCombo.Think:283", "Action_UseAbilityOnEntity", state.target, nil, nil) end) end
 		state.stage = "dash"
 		state.nextActionTime = DotaTime() + 0.65
 		state.stageDeadline = DotaTime() + 1.8
@@ -292,7 +293,7 @@ function YuukaCombo.Think(bot)
 		if IsCastable(abilities.ex2) then
 			local dashLocation = FindDashLocation(bot, state, abilities.ex2)
 			if dashLocation ~= nil then
-				bot:Action_UseAbilityOnLocation(abilities.ex2, dashLocation)
+				bot:Action_UseAbilityOnLocation(abilities.ex2, dashLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilities.ex2, "THDFuncLib/heroes/yuuka/yuuka_combo.lua:YuukaCombo.Think:295", "Action_UseAbilityOnLocation", dashLocation, nil, nil) end) end
 				state.stage = "cast_one"
 				state.nextActionTime = DotaTime() + 0.4
 				state.stageDeadline = DotaTime() + 1.2
@@ -307,7 +308,7 @@ function YuukaCombo.Think(bot)
 		if IsCastable(abilities.one) then
 			local radius = GetYuuka01Radius(abilities.one)
 			if GetUnitToUnitDistance(bot, state.target) <= radius + 125 then
-				bot:Action_UseAbility(abilities.one)
+				bot:Action_UseAbility(abilities.one); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, abilities.one, "THDFuncLib/heroes/yuuka/yuuka_combo.lua:YuukaCombo.Think:310", "Action_UseAbility", nil, nil, nil) end) end
 				Clear(bot)
 				return true
 			end

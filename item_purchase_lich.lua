@@ -7,29 +7,29 @@ local tableItemsToBuy = {
 	"item_nuclear_stick",
 	"item_recipe_gap_creator",
 	"item_zaiezhizhurenxing",
-	"item_three_dimension",
+	-- 射程和沉默先于后期法强；先保生存，再将万宝槌永久化释放第六格。
+	"item_pomojinlingli",
+	-- 法轮先补智力、法强与主动盾，永久万宝槌完成后再补三位一体配方。
+	"item_esdw",
 	"item_wanbaochui",
-	"item_bagua",
 	"item_recipe_wanbaochui2",
-	"item_loneliness",
+	"item_recipe_trinity",
+	-- 五件装备时补齐跳跃组件，复用已有隙间；先合并腾格，再买最后的八卦炉。
+	"item_wanmeitiaoyuezhuangzhi",
+	"item_horse_king",
+	"item_bagua",
 }
 
 ----------------------------------------------------------------------------------------------------
 
 local seed_id = nil
-local next_purchase = -1
 
 function ItemPurchaseThink()
 	if seed_id == nil then
 		seed_id = RandomInt(1,999999999)
 	end
-	local npcBot = GetBot()
-	local randIndex = RandomInt(2,3)
-	local tableEdible = {"item_mushroom_pie_immediate","item_mushroom_kebab_immediate","item_mushroom_soup_immediate"}
-	if DotaTime() > 0 and next_purchase > 0 and GetEquipmentMaxNum(tableItemsToBuy) < next_purchase then
-		table.insert(tableItemsToBuy,tableEdible[randIndex])
-	end
-	next_purchase = ConsiderItemPurchase(tableItemsToBuy,seed_id)
+	-- 材料展开、进度、重试和库存处理均由共享购买框架负责。
+	ConsiderItemPurchase(tableItemsToBuy,seed_id)
 end
 
 ----------------------------------------------------------------------------------------------------

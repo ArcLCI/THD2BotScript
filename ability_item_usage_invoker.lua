@@ -1,3 +1,5 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
+local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 
@@ -171,7 +173,7 @@ local function TryUseElement(elementKey)
 	then
 		return false
 	end
-	bot:Action_UseAbility(element)
+	bot:Action_UseAbility(element); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, element, "ability_item_usage_invoker.lua:TryUseElement:175", "Action_UseAbility", nil, nil, nil) end) end
 	RecordElementInput(elementKey)
 	return true
 end
@@ -448,16 +450,16 @@ end
 
 local function CastSynthSpell(spell, ability, target, singleCastTarget, castLocation)
 	if spell.cast == "none" then
-		bot:Action_UseAbility(ability)
+		bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_invoker.lua:CastSynthSpell:452", "Action_UseAbility", nil, nil, nil) end) end
 	elseif spell.cast == "self" then
 		local friendlyTarget = singleCastTarget or bot
 		if not IsValidUnit(friendlyTarget) then return false end
-		bot:Action_UseAbilityOnEntity(ability, friendlyTarget)
+		bot:Action_UseAbilityOnEntity(ability, friendlyTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_invoker.lua:CastSynthSpell:456", "Action_UseAbilityOnEntity", friendlyTarget, nil, nil) end) end
 	elseif spell.cast == "enemy" then
 		if not IsValidUnit(target) then return false end
-		bot:Action_UseAbilityOnEntity(ability, target)
+		bot:Action_UseAbilityOnEntity(ability, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_invoker.lua:CastSynthSpell:459", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	else
-		bot:Action_UseAbilityOnLocation(ability, GetCastLocation(ability, target, castLocation))
+		bot:Action_UseAbilityOnLocation(ability, GetCastLocation(ability, target, castLocation)); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "ability_item_usage_invoker.lua:CastSynthSpell:461", "Action_UseAbilityOnLocation", nil, nil, nil) end) end
 	end
 	return true
 end
@@ -480,7 +482,7 @@ local function ProcessControlStep()
 	-- 三维书已由三位一体替换；控制槽固定使用悠闲棒，命中确认后立即继续连段。
 	local yukkuri = IsItemReady("item_yukkuri_stick")
 	if yukkuri == nil then ResetCombo(); return false end
-	bot:Action_UseAbilityOnEntity(yukkuri, target)
+	bot:Action_UseAbilityOnEntity(yukkuri, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, yukkuri, "ability_item_usage_invoker.lua:ProcessControlStep:484", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	comboState.controlStage = "wait_yukkuri"
 	comboState.controlDeadline = DotaTime() + 0.18
 	return true
@@ -497,7 +499,7 @@ ProcessCombo = function()
 	if step == "TSUNDERE" then
 		local item = IsItemReady("item_tsundere")
 		if item == nil then ResetCombo(); return false end
-		bot:Action_UseAbility(item)
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_invoker.lua:anonymous:501", "Action_UseAbility", nil, nil, nil) end) end
 		AdvanceCombo()
 		return true
 	end
@@ -606,13 +608,13 @@ local function TryEmergencyItem(enemies)
 	and (shouldPreShield or ConsiderItemShield(trinity) > BOT_ACTION_DESIRE_NONE)
 	then
 		-- 团战形成时提前获得护盾和状态抗性；即时施放可插入连段且不清空当前步骤。
-		bot:Action_UseAbility(trinity)
+		bot:Action_UseAbility(trinity); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, trinity, "ability_item_usage_invoker.lua:TryEmergencyItem:610", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	local tsundere = IsItemReady("item_tsundere")
 	if tsundere ~= nil and J.GetHP(bot) < 0.28 and bot:WasRecentlyDamagedByAnyHero(1.5) then
 		ResetCombo()
-		bot:Action_UseAbility(tsundere)
+		bot:Action_UseAbility(tsundere); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, tsundere, "ability_item_usage_invoker.lua:TryEmergencyItem:616", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	local yukkuri = IsItemReady("item_yukkuri_stick")
@@ -638,7 +640,7 @@ local function TryEmergencyItem(enemies)
 		end
 		if pursuer ~= nil then
 			ResetCombo()
-			bot:Action_UseAbilityOnEntity(yukkuri, pursuer)
+			bot:Action_UseAbilityOnEntity(yukkuri, pursuer); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, yukkuri, "ability_item_usage_invoker.lua:TryEmergencyItem:642", "Action_UseAbilityOnEntity", pursuer, nil, nil) end) end
 			return true
 		end
 	end
@@ -651,7 +653,7 @@ local function TryInterrupt(enemies)
 			local yukkuri = IsItemReady("item_yukkuri_stick")
 			if yukkuri ~= nil and GetUnitToUnitDistance(bot, enemy) <= yukkuri:GetCastRange() then
 				ResetCombo()
-				bot:Action_UseAbilityOnEntity(yukkuri, enemy)
+				bot:Action_UseAbilityOnEntity(yukkuri, enemy); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, yukkuri, "ability_item_usage_invoker.lua:TryInterrupt:655", "Action_UseAbilityOnEntity", enemy, nil, nil) end) end
 				return true
 			end
 			ResetCombo()
@@ -794,8 +796,14 @@ local function TryStartSingleSpell(target, enemies)
 			or opportunisticFight
 		if shouldCast and (mode ~= BOT_MODE_LANING or J.GetMP(bot) >= 0.25) then
 			local order = {}
-			if not IsHardDisabled(target) then
-				order = {"EFR", "FFR", "WWR", "QFR"}
+			-- 仅完整连段之外的单技能候选接入建议，保持原 EFR/FFR/WWR/QFR 顺序。
+			for _, code in ipairs({"EFR", "FFR", "WWR", "QFR"}) do
+				local skill = GetAbility(SPELLS[code].name)
+				local dimension = code == "EFR" and 'movement' or code == "WWR" and 'casting' or 'hard'
+				local advice = Control.Evaluate(target, { ability = skill, dimension = dimension,
+					impactDelay = skill ~= nil and skill:GetCastPoint() or 0,
+					purpose = seriousRetreat and 'emergency' or nil })
+				if advice.decision == 'ALLOW' then table.insert(order, code) end
 			end
 			-- 完整连段不可用时先补控制与地形，再用水银降魔抗，随后固定优先巨石、洪水、收割者爆发。
 			for _, code in ipairs({"WDR", "DFR", "WFR", "EDR",
@@ -826,7 +834,7 @@ local function TryYukkuriSetup(target, enemies)
 	local yukkuri = IsItemReady("item_yukkuri_stick")
 	if yukkuri == nil
 	or not IsValidEnemyHero(target)
-	or IsHardDisabled(target)
+	or Control.Evaluate(target, { ability = yukkuri, impactDelay = yukkuri:GetCastPoint() }).decision ~= 'ALLOW'
 	or GetUnitToUnitDistance(bot, target) > yukkuri:GetCastRange()
 	then
 		return false
@@ -837,7 +845,7 @@ local function TryYukkuriSetup(target, enemies)
 	local isolatedSetup = CountEnemies(enemies, 1200) <= 2 and J.GetHP(target) <= 0.75
 	if laneSetup or isolatedSetup or J.IsGoingOnSomeone(bot) then
 		-- 完整连段无法启动时用提前成型的悠闲棒留人，为下一轮控制/伤害技能创造命中窗口。
-		bot:Action_UseAbilityOnEntity(yukkuri, target)
+		bot:Action_UseAbilityOnEntity(yukkuri, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, yukkuri, "ability_item_usage_invoker.lua:TryYukkuriSetup:847", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 		return true
 	end
 	return false
@@ -846,12 +854,12 @@ end
 local function TryHorseItems()
 	local horseKing = IsItemReady("item_horse_king")
 	if horseKing ~= nil and ConsiderItemHorseKing(horseKing) > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbility(horseKing)
+		bot:Action_UseAbility(horseKing); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, horseKing, "ability_item_usage_invoker.lua:TryHorseItems:856", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	local horseRed = IsItemReady("item_horse_red")
 	if horseRed ~= nil and ConsiderItemHorseRed(horseRed) > BOT_ACTION_DESIRE_NONE then
-		bot:Action_UseAbility(horseRed)
+		bot:Action_UseAbility(horseRed); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, horseRed, "ability_item_usage_invoker.lua:TryHorseItems:861", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	return false
@@ -872,7 +880,7 @@ local function TryYatagarasu()
 	if (selfMissingMana >= 180 and J.GetMP(bot) <= 0.65)
 	or usefulAllies >= 2
 	then
-		bot:Action_UseAbility(item)
+		bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "ability_item_usage_invoker.lua:TryYatagarasu:882", "Action_UseAbility", nil, nil, nil) end) end
 		return true
 	end
 	return false
@@ -943,6 +951,8 @@ local function TryPrepareLaneComboElements()
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	-- 帕秋莉连段需要逐帧输入属性，不能使用IsBotAwake内置的0.25秒全局门控。
 	if bot == nil or bot:IsIllusion() or bot:IsHexed() or bot:IsStunned() then return end
 	if type(ObserveAbilityUsageTask) == 'function' then
@@ -980,7 +990,7 @@ function AbilityUsageThink()
 	if TryHorseItems() then return end
 	if reserveLaneCombo then
 		if TryPrepareLaneComboElements() then return end
-		ConsiderNeutralItems()
+		if ConsiderNeutralItems() then return end
 		return
 	end
 
@@ -988,5 +998,7 @@ function AbilityUsageThink()
 	if TryIdleElementStance(enemies, target) then return end
 
 	-- 中立物品固定放在末尾，之后不再允许任何技能或装备覆盖它的指令。
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end

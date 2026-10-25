@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Tasks = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
@@ -140,7 +141,7 @@ function Think()
 		J.ActionMoveToLocation(bot,'outpost_move',target:GetLocation(),0.5,100)
 	elseif hAbilityCapture~=nil and not hAbilityCapture:IsNull() and hAbilityCapture:IsFullyCastable() then
 		Actions.Protect(bot,hAbilityCapture,0.35)
-		bot:Action_UseAbilityOnEntity(hAbilityCapture,target)
+		bot:Action_UseAbilityOnEntity(hAbilityCapture,target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, hAbilityCapture, "mode_outpost_generic.lua:Think:143", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	elseif hAbilityCapture==nil then
 		J.ActionAttackUnit(bot,'outpost_attack',target,false,0.5)
 	end

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -29,19 +30,19 @@ function MyItemUsageThink()
 
 	if ( item_doupeng~=nil and item_doupeng:IsFullyCastable() )
 	then
-		castItemDouPengDesire = ConsiderItemDouPeng( item_doupeng )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemDouPeng") end; castItemDouPengDesire = ConsiderItemDouPeng( item_doupeng ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemDouPengDesire", "ConsiderItemDouPeng") end
 		if ( castItemDouPengDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_doupeng )
+			npcBot:Action_UseAbility( item_doupeng ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_doupeng, "ability_item_usage_arc_warden.lua:MyItemUsageThink:35", "Action_UseAbility", nil, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemDouPengDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_slow~=nil and item_slow:IsFullyCastable() )
 	then
-		castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow( item_slow )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemSlow") end; castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow( item_slow ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemSlowDesire", "ConsiderItemSlow") end
 		if ( castItemSlowDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget)
+			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_slow, "ability_item_usage_arc_warden.lua:MyItemUsageThink:44", "Action_UseAbilityOnLocation", castItemSlowTarget, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemSlowDesire", nil) end) end
 			return
 		end
 	end
@@ -49,41 +50,41 @@ function MyItemUsageThink()
 	if ( item_ghost~=nil and item_ghost:IsFullyCastable() )
 	then
 		--print("stun item exist")
-		castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemGhost") end; castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemGhostDesire", "ConsiderItemGhost") end
 		if ( castItemGhostDesire > 0 )
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_ghost, castItemGhostTarget )
-			return
+			if not UseRescueItem(npcBot,item_ghost,castItemGhostTarget) then return end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_ghost, "ability_item_usage_arc_warden.lua:MyItemUsageThink:56", "Action_UseAbilityOnEntity", castItemGhostTarget, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemGhostDesire", nil) end) end
+			return true
 		end
 	end
 
 	if ( item_pomo~=nil and item_pomo:IsFullyCastable() )
 	then
-		castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_pomo )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_pomo ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemStunDesire", "ConsiderItemStun") end
 		if ( castItemStunDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_pomo, castItemStunTarget )
+			npcBot:Action_UseAbilityOnEntity( item_pomo, castItemStunTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_pomo, "ability_item_usage_arc_warden.lua:MyItemUsageThink:66", "Action_UseAbilityOnEntity", castItemStunTarget, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemStunDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_red~=nil and item_horse_red:IsFullyCastable() )
 	then
-		local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseRed") end; local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemHorseRedDesire", "ConsiderItemHorseRed") end
 		if ( castItemHorseRedDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_red )
+			npcBot:Action_UseAbility( item_horse_red ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_red, "ability_item_usage_arc_warden.lua:MyItemUsageThink:76", "Action_UseAbility", nil, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemHorseRedDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
 	then
-		local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
 		if ( castItemHorseKingDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_king )
+			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_arc_warden.lua:MyItemUsageThink:86", "Action_UseAbility", nil, "ability_item_usage_arc_warden.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
 			return
 		end
 	end
@@ -94,11 +95,13 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
-	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if MyItemUsageThink() then return end
+	if ConsiderNeutralItems() then return end
 
 
 	local npcBot = GetBot()
@@ -115,47 +118,49 @@ function AbilityUsageThink()
 
 
 	-- Consider using each ability
-	cast01Desire, cast01Location = ConsiderAbilityEllen01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen01") end; cast01Desire, cast01Location = ConsiderAbilityEllen01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityEllen01") end
 	if ( cast01Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability01, cast01Location )
+		npcBot:Action_UseAbilityOnLocation( ability01, cast01Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_arc_warden.lua:AbilityUsageThink:121", "Action_UseAbilityOnLocation", cast01Location, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast02Desire = ConsiderAbilityEllen02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen02") end; cast02Desire = ConsiderAbilityEllen02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityEllen02") end
 	if ( cast02Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability02 )
+		npcBot:Action_UseAbility( ability02 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_arc_warden.lua:AbilityUsageThink:128", "Action_UseAbility", nil, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-	cast03Desire, cast03Location = ConsiderAbilityEllen03()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen03") end; cast03Desire, cast03Location = ConsiderAbilityEllen03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityEllen03") end
 	if ( cast03Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability03, cast03Location )
+		npcBot:Action_UseAbilityOnLocation( ability03, cast03Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_arc_warden.lua:AbilityUsageThink:135", "Action_UseAbilityOnLocation", cast03Location, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
-	cast03endDesire = ConsiderAbilityEllen03end()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen03end") end; cast03endDesire = ConsiderAbilityEllen03end(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast03endDesire", "ConsiderAbilityEllen03end") end
 	if ( cast03endDesire > 0 )
 	then
-		npcBot:Action_UseAbility( ability03end )
+		npcBot:Action_UseAbility( ability03end ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03end, "ability_item_usage_arc_warden.lua:AbilityUsageThink:142", "Action_UseAbility", nil, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast03endDesire", nil) end) end
 		return
 	end
 
-	cast04Desire, cast04Location = ConsiderAbilityEllen04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen04") end; cast04Desire, cast04Location = ConsiderAbilityEllen04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityEllen04") end
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location )
+		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_arc_warden.lua:AbilityUsageThink:149", "Action_UseAbilityOnLocation", cast04Location, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
-	cast05Desire, cast05Location = ConsiderAbilityEllen05()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityEllen05") end; cast05Desire, cast05Location = ConsiderAbilityEllen05(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast05Desire", "ConsiderAbilityEllen05") end
 	if ( cast05Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability05, cast05Location )
+		npcBot:Action_UseAbilityOnLocation( ability05, cast05Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability05, "ability_item_usage_arc_warden.lua:AbilityUsageThink:156", "Action_UseAbilityOnLocation", cast05Location, "ability_item_usage_arc_warden.lua:AbilityUsageThink:cast05Desire", nil) end) end
 		return
 	end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -191,7 +196,7 @@ function ConsiderAbilityEllen01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen01", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen01:194") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	local nCastRange = ability01:GetCastRange()
@@ -207,11 +212,11 @@ function ConsiderAbilityEllen01()
 		do
 			if ( CanCastEllen01OnTarget( npcEnemy ) )
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetExtrapolatedLocation(nCastPoint)
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen01", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen01:210") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetExtrapolatedLocation(nCastPoint)
 			end
 		end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen01", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen01:214") end; return BOT_ACTION_DESIRE_NONE, 0
 
 end
 
@@ -224,22 +229,24 @@ function ConsiderAbilityEllen02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen02", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen02:227") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Fighting or Retreating with hero
 	if (npcBot:GetActiveMode() == BOT_MODE_ATTACK or IsRetreating(npcBot, 'ability_thdots_ellen02'))
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 450, true, BOT_MODE_NONE )
+		-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+		if not IsRetreating(npcBot, 'ability_thdots_ellen02') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
 			if ( npcEnemy ~= nil )
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen02", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen02:238") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen02", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen02:242") end; return BOT_ACTION_DESIRE_NONE
 end
 
 
@@ -255,7 +262,7 @@ function ConsiderAbilityEllen03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:258") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 	-- Get some of its values
 	local nCastRange = ability03:GetCastRange()
@@ -264,12 +271,12 @@ function ConsiderAbilityEllen03()
 	if npcBot:GetActiveMode() == BOT_MODE_ATTACK or IsRetreating(npcBot, 'ability_thdots_ellen03') then
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
-			if ( npcBot:GetTarget() == npcEnemy ) then
+			if ( npcBot:GetTarget() == npcEnemy and (not IsPossibleIllusion(npcEnemy) or IsRetreating(npcBot, 'ability_thdots_ellen03')) ) then
 				if npcEnemy:GetMovementDirectionStability() >= 0.75 then
 					local eta = (GetUnitToUnitDistance(npcBot, npcEnemy) / nSpeed) + nCastPoint
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:270") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
 				else
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:272") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 				end
 			end
 		end
@@ -285,25 +292,25 @@ function ConsiderAbilityEllen03()
 		local tableNearbylanecreeps = npcBot:GetNearbyLaneCreeps(750,true)
 		if tableNearbylanecreeps ~= nil and #tableNearbylanecreeps >= 3
         then
-            return BOT_ACTION_DESIRE_HIGH, GetCenterOfUnits(tableNearbylanecreeps)
+            if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:288") end; return BOT_ACTION_DESIRE_HIGH, GetCenterOfUnits(tableNearbylanecreeps)
         end
 	end
 
 	if nMP > 0.58 and #tableNearbyEnemyHeroes > 0 then
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
-			if ( npcBot:GetTarget() == npcEnemy ) then
+			if ( npcBot:GetTarget() == npcEnemy and (not IsPossibleIllusion(npcEnemy) or IsRetreating(npcBot, 'ability_thdots_ellen03')) ) then
 				if npcEnemy:GetMovementDirectionStability() >= 0.75 then
 					local eta = (GetUnitToUnitDistance(npcBot, npcEnemy) / nSpeed) + nCastPoint
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:298") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
 				else
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:300") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 				end
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03:306") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -316,7 +323,7 @@ function ConsiderAbilityEllen04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:319") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 	-- Get some of its values
 	local nCastRange = ability04:GetCastRange()
@@ -330,9 +337,9 @@ function ConsiderAbilityEllen04()
 			if ( npcBot:GetTarget() == npcEnemy and CanCastEllen04OnTarget(npcEnemy)) then
 				if npcEnemy:GetMovementDirectionStability() >= 0.75 then
 					local eta = (GetUnitToUnitDistance(npcBot, npcEnemy) / nSpeed) + nCastPoint
-					return BOT_ACTION_DESIRE_VERYHIGH, npcEnemy:GetExtrapolatedLocation(eta)
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:333") end; return BOT_ACTION_DESIRE_VERYHIGH, npcEnemy:GetExtrapolatedLocation(eta)
 				else
-					return BOT_ACTION_DESIRE_VERYHIGH, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:335") end; return BOT_ACTION_DESIRE_VERYHIGH, npcEnemy:GetLocation()
 				end
 			end
 		end
@@ -344,15 +351,15 @@ function ConsiderAbilityEllen04()
 			if CanCastEllen04OnTarget(npcEnemy) then
 				if npcEnemy:GetMovementDirectionStability() >= 0.75 then
 					local eta = (GetUnitToUnitDistance(npcBot, npcEnemy) / nSpeed) + nCastPoint
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:347") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(eta)
 				else
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:349") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 				end
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen04", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen04:355") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -363,17 +370,17 @@ function ConsiderAbilityEllen03end()
 
 	if ability03end ~= npcBot:GetAbilityInSlot(2)
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03end", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03end:366") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Make sure it's castable
 	if ( not ability03end:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03end", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03end:372") end; return BOT_ACTION_DESIRE_NONE
 	end
 	-- as bot has mana buff and could multi controll perfectly
 	-- bot should just use this as much as possible
-	return BOT_ACTION_DESIRE_VERYHIGH
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen03end", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen03end:376") end; return BOT_ACTION_DESIRE_VERYHIGH
 
 end
 ----------------------------------------------------------------------------------------------------
@@ -386,7 +393,7 @@ function ConsiderAbilityEllen05()
 	-- Make sure it's castable
 	if ( not ability05:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen05", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen05:389") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	local nCastRange = ability05:GetCastRange()
@@ -398,12 +405,12 @@ function ConsiderAbilityEllen05()
 			then
 				if npcEnemy:IsChanneling()
 				then
-					return BOT_ACTION_DESIRE_HIGH, ConsiderPointVectorAbilityLocation(npcEnemy:GetLocation())
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen05", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen05:401") end; return BOT_ACTION_DESIRE_HIGH, ConsiderPointVectorAbilityLocation(npcEnemy:GetLocation())
 				end
-				return BOT_ACTION_DESIRE_HIGH, ConsiderPointVectorAbilityLocation(npcEnemy:GetExtrapolatedLocation(nActivationDelay))
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen05", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen05:403") end; return BOT_ACTION_DESIRE_HIGH, ConsiderPointVectorAbilityLocation(npcEnemy:GetExtrapolatedLocation(nActivationDelay))
 			end
 		end
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityEllen05", "ability_item_usage_arc_warden.lua:ConsiderAbilityEllen05:406") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 function ConsiderPointVectorAbilityLocation(nLocation)
@@ -413,5 +420,5 @@ function ConsiderPointVectorAbilityLocation(nLocation)
 	local dist = math.sqrt(nLocation.x * nLocation.x + nLocation.y * nLocation.y + nLocation.z * nLocation.z)
 	local unitVector = nLocation/dist
 
-	return nLocation + (unitVector*nLength)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderPointVectorAbilityLocation", "ability_item_usage_arc_warden.lua:ConsiderPointVectorAbilityLocation:416") end; return nLocation + (unitVector*nLength)
 end

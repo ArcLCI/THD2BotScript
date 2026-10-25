@@ -1,6 +1,9 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local RoamInitiation = require(GetScriptDirectory() .. "/THDFuncLib/modes/roam/roam_initiation")
+local Control = require(GetScriptDirectory() .. '/THDFuncLib/control_advice')
+local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 
 ----------------------------------------------------------------------------------------------------
 
@@ -24,38 +27,38 @@ function MyItemUsageThink()
 	local item_qijizhixing = IsItemAvailable( "item_qijizhixing" ) or IsItemAvailable( "item_tuzhushen" )
 	if ( item_xinyan~=nil and item_xinyan:IsFullyCastable() )
 	then
-		castItemXinYanDesire, castItemXinYanTarget = ConsiderItemXinYan( item_xinyan )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemXinYan") end; castItemXinYanDesire, castItemXinYanTarget = ConsiderItemXinYan( item_xinyan ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemXinYanDesire", "ConsiderItemXinYan") end
 		if ( castItemXinYanDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_xinyan, castItemXinYanTarget )
+			npcBot:Action_UseAbilityOnEntity( item_xinyan, castItemXinYanTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_xinyan, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:32", "Action_UseAbilityOnEntity", castItemXinYanTarget, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemXinYanDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_pomo~=nil and item_pomo:IsFullyCastable() )
 	then
-		castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_pomo )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_pomo ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemStunDesire", "ConsiderItemStun") end
 		if ( castItemStunDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_pomo, castItemStunTarget )
+			npcBot:Action_UseAbilityOnEntity( item_pomo, castItemStunTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_pomo, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:41", "Action_UseAbilityOnEntity", castItemStunTarget, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemStunDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_jump~=nil and item_jump:IsFullyCastable() )
 	then
-		castItemJumpDesire, castItemJumpTarget = ConsiderItemJump( item_jump )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemJump") end; castItemJumpDesire, castItemJumpTarget = ConsiderItemJump( item_jump ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemJumpDesire", "ConsiderItemJump") end
 		if ( castItemJumpDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnLocation( item_jump, castItemJumpTarget)
+			npcBot:Action_UseAbilityOnLocation( item_jump, castItemJumpTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_jump, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:50", "Action_UseAbilityOnLocation", castItemJumpTarget, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemJumpDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_qijizhixing~=nil and item_qijizhixing:IsFullyCastable() )
 	then
-		castItemQiJjZhiXingDesire, castItemQiJjZhiXingTarget = ConsiderItemQiJiZhiXing(item_qijizhixing)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemQiJiZhiXing") end; castItemQiJjZhiXingDesire, castItemQiJjZhiXingTarget = ConsiderItemQiJiZhiXing(item_qijizhixing); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemQiJjZhiXingDesire", "ConsiderItemQiJiZhiXing") end
 		if ( castItemQiJjZhiXingDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_qijizhixing, castItemQiJjZhiXingTarget )
-			return
+			if not UseRescueItem(npcBot,item_qijizhixing,castItemQiJjZhiXingTarget) then return end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_qijizhixing, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:59", "Action_UseAbilityOnEntity", castItemQiJjZhiXingTarget, "ability_item_usage_ogre_magi.lua:MyItemUsageThink:castItemQiJjZhiXingDesire", nil) end) end
+			return true
 		end
 	end
 end
@@ -63,6 +66,8 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 	local npcBot = GetBot()
@@ -89,55 +94,57 @@ function AbilityUsageThink()
 			and CanCastSuwako01OnTarget(target)
 			and GetUnitToUnitDistance(npcBot, target) <= castRange
 		then
-			npcBot:Action_UseAbility(ability01)
+			npcBot:Action_UseAbility(ability01); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:94", "Action_UseAbility", nil, nil, nil) end) end
 			RoamInitiation.MarkIssued(npcBot, ability01:GetName(), target)
 			return
 		end
 		if RoamInitiation.ShouldHoldGenericAction(npcBot) then return end
 	end
 
-	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if MyItemUsageThink() then return end
+	if ConsiderNeutralItems() then return end
 
 	castExToggleState = abilityEx:GetAutoCastState()
 
 	if npcBot:GetLevel() < 25 and npcBot:HasModifier("modifier_ability_thdots_suwako02_telent")
 	then return end
 	-- Consider using each ability
-	cast01Desire, cast01Location = ConsiderAbilitySuwako01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySuwako01") end; cast01Desire, cast01Location = ConsiderAbilitySuwako01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilitySuwako01") end
 	if ( cast01Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability01)
+		npcBot:Action_UseAbility( ability01); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:112", "Action_UseAbility", nil, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast02Desire = ConsiderAbilitySuwako02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySuwako02") end; cast02Desire = ConsiderAbilitySuwako02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilitySuwako02") end
 	if ( cast02Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability02)
+		npcBot:Action_UseAbility( ability02); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:119", "Action_UseAbility", nil, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-	cast03Desire = ConsiderAbilitySuwako03()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySuwako03") end; cast03Desire = ConsiderAbilitySuwako03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilitySuwako03") end
 	if ( cast03Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability03)
+		npcBot:Action_UseAbility( ability03); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:126", "Action_UseAbility", nil, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
-	castExDesire = ConsiderAbilitySuwakoEx()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySuwakoEx") end; castExDesire = ConsiderAbilitySuwakoEx(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:castExDesire", "ConsiderAbilitySuwakoEx") end
 	if castExDesire >= BOT_ACTION_DESIRE_HIGH and not castExToggleState then
 		abilityEx:ToggleAutoCast()
 		return
 	end
 
-	cast04Desire = ConsiderAbilitySuwako04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySuwako04") end; cast04Desire = ConsiderAbilitySuwako04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilitySuwako04") end
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability04)
+		npcBot:Action_UseAbility( ability04); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:139", "Action_UseAbility", nil, "ability_item_usage_ogre_magi.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -162,7 +169,7 @@ function ConsiderAbilitySuwako01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako01", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako01:167") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -171,12 +178,24 @@ function ConsiderAbilitySuwako01()
 		npcBot:GetActiveMode() == BOT_MODE_GANK )
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 450, true, BOT_MODE_NONE )
-		if ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+		-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+		if not IsRetreating(npcBot, 'ability_thdots_suwako01') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end
+		-- 一技能是定身/缴械；保留撤退与游走先手入口，仅普通候选参考接控窗口。
+		for _, enemy in pairs(tableNearbyEnemyHeroes) do
+			if CanCastSuwako01OnTarget(enemy)
+			and (IsRetreating(npcBot, 'ability_thdots_suwako01')
+				-- 已定身但仍可攻击时，一技能的缴械仍有独立价值。
+				or (enemy:IsRooted() and not enemy:IsDisarmed() and not enemy:IsStunned())
+				or J.CanKillTarget(enemy, ability01:GetAbilityDamage(), DAMAGE_TYPE_PHYSICAL)
+				or Control.Evaluate(enemy, {
+					dimension = 'movement', impactDelay = ability01:GetCastPoint(),
+				}).decision == 'ALLOW') then
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako01", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako01:186") end; return BOT_ACTION_DESIRE_MODERATE
+			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako01", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako01:191") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -188,7 +207,7 @@ function ConsiderAbilitySuwako02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako02", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako02:203") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- If we're seriously retreating, see if we can land a stun on someone who's damaged us recently
@@ -197,12 +216,14 @@ function ConsiderAbilitySuwako02()
 		npcBot:GetActiveMode() == BOT_MODE_GANK )
 	then
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 800, true, BOT_MODE_NONE )
+		-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+		if not IsRetreating(npcBot, 'ability_thdots_suwako02') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end
 		if ( #tableNearbyEnemyHeroes > 0 ) then
-			return BOT_ACTION_DESIRE_MODERATE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako02", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako02:213") end; return BOT_ACTION_DESIRE_MODERATE
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako02", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako02:217") end; return BOT_ACTION_DESIRE_NONE
 
 end
 ----------------------------------------------------------------------------------------------------
@@ -214,14 +235,14 @@ function ConsiderAbilitySuwako03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako03", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako03:229") end; return BOT_ACTION_DESIRE_NONE
 	end
 	--always open
 	if not ability03:GetToggleState() then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako03", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako03:233") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako03", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako03:236") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -233,14 +254,14 @@ function ConsiderAbilitySuwakoEx()
 	local toggleState = abilityEx:GetAutoCastState()
 	-- Make sure it's castable
 	if not abilityEx:IsFullyCastable() then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwakoEx", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwakoEx:248") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	if not toggleState then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwakoEx", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwakoEx:252") end; return BOT_ACTION_DESIRE_HIGH
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwakoEx", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwakoEx:255") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -252,7 +273,7 @@ function ConsiderAbilitySuwako04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako04", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako04:267") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Fighting with hero
@@ -265,7 +286,7 @@ function ConsiderAbilitySuwako04()
 		do
 			if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) and not IsPossibleIllusion( npcEnemy ))
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako04", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako04:280") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
@@ -281,7 +302,7 @@ function ConsiderAbilitySuwako04()
 				IsUnderAttack( npcFriend, true)
 				)
 			) then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako04", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako04:296") end; return BOT_ACTION_DESIRE_HIGH
 			end
 			end
 			end
@@ -291,15 +312,15 @@ function ConsiderAbilitySuwako04()
 	do
 		if ( Enemy~=nil )
 		then
-			if ( Enemy:IsAlive() and CanCastSuwako04OnTarget(Enemy) )
+			if ( Enemy:IsAlive() and CanCastSuwako04OnTarget(Enemy) and not IsPossibleIllusion(Enemy) )
 			then
 				if ( Enemy:GetHealth() < nDamage )
 				then
-					return BOT_ACTION_DESIRE_VERYHIGH
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako04", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako04:310") end; return BOT_ACTION_DESIRE_VERYHIGH
 				end
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySuwako04", "ability_item_usage_ogre_magi.lua:ConsiderAbilitySuwako04:315") end; return BOT_ACTION_DESIRE_NONE
 end
 

@@ -1,0 +1,445 @@
+-- 首轮沿固定分组和目标单向推进；按实际支援与敌情决定争夺，任务所有权仍由mode_task持有。
+local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
+local Geometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
+local Wasteland = require(GetScriptDirectory()..'/THDFuncLib/wasteland_config')
+local O = {VERSION='OPENING-RUNE-20261025-R8', DEADLINE=12, PICKUP_END=8, COMBAT_END=30}
+local HEALTH_TO_ADVANCE = 0.65
+local OBSERVATION_INTERVAL = 0.25
+local AMBUSH_CLEAR_SECONDS = 4
+
+local function Copy(source)
+	local result={};for key,value in pairs(source or {}) do result[key]=value end;return result
+end
+local function AllyValid(unit)
+	return unit~=nil and not unit:IsNull() and unit:IsAlive() and unit:IsHero() and not unit:IsIllusion()
+end
+local function EnemyVisible(unit)
+	-- 无敌敌人仍可能封路；威胁观察不复用会排除无敌目标的进攻筛选。
+	-- Bot API不能对敌人查询IsIllusion；敌方人数在观察和争夺判断中按PlayerID去重。
+	return unit~=nil and not unit:IsNull() and unit:GetTeam()~=GetTeam() and unit:CanBeSeen() and unit:IsAlive() and unit:IsHero()
+end
+local function UnavailableReason(unit)
+	if J.GetHP(unit)<HEALTH_TO_ADVANCE then return 'low_health' end
+	if unit:IsStunned() then return 'stunned' end
+	if unit:IsHexed() then return 'hexed' end
+	if unit:IsRooted() then return 'rooted' end
+	if unit:IsNightmared() then return 'nightmared' end
+	-- 规避短步本身不能把队友永远排除在支援人数外；明确进入原生Retreat才按撤退计。
+	if unit:GetActiveMode()==BOT_MODE_RETREAT then return 'retreating' end
+end
+local function Lane(unit)
+	local lane=unit:GetAssignedLane()
+	if lane==LANE_TOP or lane==LANE_MID or lane==LANE_BOT then return lane end
+	local position=LaneAssignment.GetAssignedPosition(unit)
+	local role=position==LaneAssignment.POSITION_MID and 'mid'
+		or ((position==LaneAssignment.POSITION_SAFE_CORE or position==LaneAssignment.POSITION_HARD_SUPPORT) and 'safe' or 'off')
+	return LaneAssignment.GetLaneForRole(GetTeam(),role)
+end
+local function Roster()
+	local result={}
+	-- GetTeamMember接收队内序号，不能传PlayerID；自机只加入一次。
+	for index=1,#GetTeamPlayers(GetTeam()) do
+		local member=GetTeamMember(index)
+		if AllyValid(member) then result[#result+1]={unit=member,id=member:GetPlayerID(),lane=Lane(member)} end
+	end
+	return result
+end
+local function Anchor(lane)
+	local tower=GetTower(GetTeam(),lane==LANE_TOP and TOWER_TOP_1 or (lane==LANE_BOT and TOWER_BOT_1 or TOWER_MID_1))
+	return tower and tower:GetLocation() or GetAncient(GetTeam()):GetLocation()
+end
+local function Towards(origin,target,distance,lateral)
+	local dx,dy=target.x-origin.x,target.y-origin.y
+	local length=math.max(1,math.sqrt(dx*dx+dy*dy))
+	return Vector(origin.x+dx/length*distance-dy/length*(lateral or 0),
+		origin.y+dy/length*distance+dx/length*(lateral or 0),origin.z)
+end
+local function BankPoint(rune,anchor,distance,lateral)
+	local preferred=Towards(rune,anchor,distance,lateral)
+	local fallback=nil
+	-- 只选静态地形落点；真正移动仍逐段检查视野、塔区和可通行性。
+	for _,degrees in ipairs({0,25,-25,50,-50}) do
+		local angle=math.rad(degrees)
+		local dx,dy=preferred.x-rune.x,preferred.y-rune.y
+		local point=Vector(rune.x+dx*math.cos(angle)-dy*math.sin(angle),rune.y+dx*math.sin(angle)+dy*math.cos(angle),rune.z)
+		if IsLocationPassable(point) then
+			fallback=fallback or point
+			if GetHeightLevel(point)>GetHeightLevel(rune) then return point end
+		end
+	end
+	return fallback or anchor
+end
+local function NearestRune(point,list)
+	local best,distance=nil,math.huge
+	for _,key in ipairs(list) do
+		local location=GetRuneSpawnLocation(key)
+		if location then
+			local current=Geometry.Distance(point,location)
+			if current<distance then best,distance=key,current end
+		end
+	end
+	return best
+end
+local function NewPlan(bot,roster)
+	local lane=Lane(bot)
+	local role=LaneAssignment.GetLaneRole(GetTeam(),lane)
+	local anchor=Anchor(lane)
+	local plan={kind='opening',phase='travel',openingJourneyIndex=1,openingLane=lane,openingGroup=role,
+		deadline=O.DEADLINE,arrivalRadius=120,stallSeconds=6,openingGroupIDs={},openingGroupCount=0}
+	-- 分组是首轮计划的一部分；提交后不因实时分路或队友距离重新编组。
+	for _,entry in ipairs(roster) do
+		if entry.lane==lane then plan.openingGroupIDs[entry.id]=true;plan.openingGroupCount=plan.openingGroupCount+1 end
+	end
+	if role=='mid' then
+		local first,second=GetRuneSpawnLocation(RUNE_POWERUP_1),GetRuneSpawnLocation(RUNE_POWERUP_2)
+		local center=first and second and (first+second)*0.5 or GetAncient(GetOpposingTeam()):GetLocation()
+		plan.key='mid';plan.openingStage=Towards(anchor,center,450);plan.openingCover=plan.openingStage
+	else
+		plan.key=role=='safe' and NearestRune(GetAncient(GetTeam()):GetLocation(),{RUNE_BOUNTY_1,RUNE_BOUNTY_2})
+			or NearestRune(anchor,{RUNE_POWERUP_1,RUNE_POWERUP_2})
+		if not plan.key then return nil end
+		plan.openingRuneLocation=GetRuneSpawnLocation(plan.key)
+		local ordinal=1
+		for _,entry in ipairs(roster) do
+			if entry.lane==lane and entry.id<bot:GetPlayerID() then ordinal=ordinal+1 end
+		end
+		local lateral=(ordinal%2==0 and 1 or -1)*math.min(3,math.ceil(ordinal/2))*140
+		local assembly=Wasteland.UseOpeningLowerRiverDefense() and plan.key==RUNE_POWERUP_2 and 900 or 700
+		plan.openingStage=BankPoint(plan.openingRuneLocation,anchor,assembly,lateral)
+		plan.openingCover=BankPoint(plan.openingRuneLocation,anchor,350,lateral)
+	end
+	-- 复用旧版出门锚点：己方二塔朝一塔前进300，长途移动交给原生寻路。
+	local second=GetTower(GetTeam(),lane==LANE_TOP and TOWER_TOP_2 or (lane==LANE_BOT and TOWER_BOT_2 or TOWER_MID_2))
+	plan.openingGoOut=second and J.Site.GetXUnitsTowardsLocation(second,anchor,300) or Towards(anchor,GetAncient(GetTeam()):GetLocation(),180)
+	plan.openingLowerDefense=Wasteland.UseOpeningLowerRiverDefense() and plan.key==RUNE_POWERUP_2
+	plan.openingRequired=plan.openingLowerDefense and 2 or math.min(2,plan.openingGroupCount)
+	return plan
+end
+local function ApplyJourney(bot,plan)
+	if plan.phase~='travel' then return end
+	local now,distance=DotaTime(),GetUnitToLocationDistance(bot,plan.openingStage)
+	-- 行程游标只前进；到位后交给等待/取符，离开集结点不会倒追回出门点。
+	if distance<=(plan.arrivalRadius or 120) then
+		plan.openingJourneyIndex=2;plan.phase='wait'
+		plan.openingDepartedAt=plan.openingDepartedAt or now
+		plan.openingAssembledAt=plan.openingAssembledAt or now
+	elseif plan.openingJourneyIndex==1 then
+		local passed=distance+500<Geometry.Distance(plan.openingGoOut,plan.openingStage)
+		if GetUnitToLocationDistance(bot,plan.openingGoOut)<=500 or passed then
+			plan.openingJourneyIndex=2;plan.openingDepartedAt=now
+		end
+	end
+	plan.location=plan.openingJourneyIndex==1 and plan.openingGoOut or plan.openingStage
+end
+local function PickCollector(plan,roster)
+	local best,priority=nil,math.huge
+	for _,entry in ipairs(roster) do
+		if plan.openingGroupIDs[entry.id] and (entry.unit:IsBot() or GetUnitToLocationDistance(entry.unit,plan.openingRuneLocation)<=500) then
+			local position=LaneAssignment.GetAssignedPosition(entry.unit)
+			local current=not entry.unit:IsBot() and 0
+				or ((position==LaneAssignment.POSITION_SOFT_SUPPORT or position==LaneAssignment.POSITION_HARD_SUPPORT) and 1 or 2)
+			-- 职责/PID决定固定人选；临时血量和控制只决定是否结束，不用于换人。
+			if current<priority or (current==priority and (not best or entry.id<best)) then best,priority=entry.id,current end
+		end
+	end
+	return best
+end
+local function Observe(bot,plan,fresh)
+	local now=DotaTime()
+	local old=bot.THD_OpeningRuneSight
+	if old and old.key==plan.key and (now==old.at or (not fresh and now-old.at<OBSERVATION_INTERVAL)) then
+		local usable=true
+		for _,enemy in ipairs(old.enemies) do if not EnemyVisible(enemy) then usable=false;break end end
+		if usable then return old end
+	end
+	local lower=GetRuneSpawnLocation(RUNE_POWERUP_2)
+	local sight={at=now,key=plan.key,enemies={},enemyIDs={},visible={},recentIDs={},lowerIDs={},lowerCount=0,recentCount=0,nearest=math.huge}
+	-- 只扫描Bot可见的英雄小表，整个观察只服务首轮；不读取游戏侧全局敌人。
+	for _,enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+		if EnemyVisible(enemy) and not sight.visible[enemy:GetPlayerID()] then
+			local point,id=enemy:GetLocation(),enemy:GetPlayerID()
+			if id>=0 then sight.visible[id]=point end
+			if id>=0 and lower and Geometry.Distance(point,lower)<=1500 and not sight.lowerIDs[id] then
+				sight.lowerIDs[id]=true;sight.lowerCount=sight.lowerCount+1
+			end
+			local distance=GetUnitToUnitDistance(bot,enemy)
+			if distance<=1100 or (plan.openingRuneLocation and Geometry.Distance(point,plan.openingRuneLocation)<=1100) then
+				sight.enemies[#sight.enemies+1]=enemy
+				if id>=0 then sight.enemyIDs[id]=true end
+				if distance<sight.nearest then sight.nearest,sight.focus=distance,enemy end
+			end
+		end
+	end
+	for _,id in ipairs(GetTeamPlayers(GetOpposingTeam())) do
+		if not sight.visible[id] and IsHeroAlive(id) then
+			local info=GetHeroLastSeenInfo(id)
+			local last=info and info[1]
+			if last and last.time_since_seen<5 then
+				sight.recentIDs[id]=last.location
+				if Geometry.Distance(last.location,bot:GetLocation())<=1100
+				or (plan.openingRuneLocation and Geometry.Distance(last.location,plan.openingRuneLocation)<=1100) then
+					sight.recentCount=sight.recentCount+1
+				end
+			end
+		end
+	end
+	if Wasteland.UseOpeningLowerRiverDefense() then
+		-- 这是可见敌情账本，不是候选任务或跨Bot预订；失去视野不会自动解除埋伏警戒。
+		if sight.lowerCount>=3 then
+			sight.ambushIDs=Copy(sight.lowerIDs);sight.ambushAt=now;sight.ambushLocations={}
+			for id in pairs(sight.lowerIDs) do sight.ambushLocations[id]=sight.visible[id] end
+		elseif old and old.ambushIDs then
+			sight.ambushIDs,sight.ambushAt=old.ambushIDs,old.ambushAt
+			sight.ambushLocations=old.ambushLocations
+			local dispersed=now-(old.ambushAt or now)>=AMBUSH_CLEAR_SECONDS
+			for id in pairs(old.ambushIDs) do
+				if IsHeroAlive(id) and (not sight.visible[id] or Geometry.Distance(sight.visible[id],lower)<=1800) then dispersed=false end
+			end
+			if dispersed then sight.ambushIDs=nil end
+		end
+	end
+	bot.THD_OpeningRuneSight=sight
+	return sight
+end
+local function Contest(bot,point,sight,roster)
+	-- 与可见敌情共用0.25秒快照；模式报价逐帧调用时不重复采样地形和支援成员。
+	for _,cached in ipairs(sight.contests or {}) do
+		if Geometry.Distance(cached.point,point)<=96 then return cached end
+	end
+	local result={point=point,allies=0,enemies=0,recent=0,remembered=0,locations={},members={},enemyIDs={},enemyMembers={}}
+	local origin=bot:GetLocation()
+	-- 只把已经到场、能从本机一侧及时支援的人计入人数；固定名单不能代替实际到场。
+	for _,entry in ipairs(roster) do
+		local unit=entry.unit
+		local reason=UnavailableReason(unit)
+		if not reason and GetUnitToUnitDistance(bot,unit)>650 then reason='outside_support_range' end
+		if not reason and Geometry.Distance(unit:GetLocation(),point)>1100 then reason='outside_contest_range' end
+		if not reason and unit~=bot then
+			local safe,why=Geometry.ValidateLocalTerrainSegment(origin,unit:GetLocation(),true)
+			if not safe then reason=why end
+		end
+		if not reason then result.allies=result.allies+1 end
+		result.members[#result.members+1]=tostring(entry.id)..':'..(reason or 'ready')
+	end
+	local function Add(id,location,source)
+		if result.enemyIDs[id] or not IsHeroAlive(id) then return end
+		result.enemyIDs[id]=true;result.enemies=result.enemies+1
+		result.locations[#result.locations+1]=location
+		result.enemyMembers[#result.enemyMembers+1]=tostring(id)..':'..source
+		if source=='recent' then result.recent=result.recent+1 end
+		if source=='ambush' then result.remembered=result.remembered+1 end
+	end
+	for id,location in pairs(sight.visible) do
+		if Geometry.Distance(location,point)<=1100 or Geometry.Distance(location,origin)<=700 then Add(id,location,'visible') end
+	end
+	for id,location in pairs(sight.recentIDs) do
+		if Geometry.Distance(location,point)<=1100 or Geometry.Distance(location,origin)<=700 then Add(id,location,'recent') end
+	end
+	local lower=GetRuneSpawnLocation(RUNE_POWERUP_2)
+	result.lower=Wasteland.UseOpeningLowerRiverDefense() and Geometry.Distance(point,lower)<=1800
+	if result.lower then
+		-- 埋伏是人数账本而非禁战开关；可见、近期与警戒中的同一玩家只算一次。
+		for id in pairs(sight.ambushIDs or {}) do
+			local visible=sight.visible[id]
+			if not visible or Geometry.Distance(visible,lower)<=1800 then
+				Add(id,visible or sight.ambushLocations[id],'ambush')
+			end
+		end
+	end
+	table.sort(result.members)
+	table.sort(result.enemyMembers)
+	result.outnumbered=result.enemies>result.allies
+	sight.contests=sight.contests or {};sight.contests[#sight.contests+1]=result
+	return result
+end
+local function GroupStatus(bot,plan,sight,roster)
+	if sight.group then return sight.group end
+	local result={staged=0,nearby=0,available=0,members={},pickerAvailable=false}
+	local seen={}
+	for _,entry in ipairs(roster) do
+		if plan.openingGroupIDs[entry.id] then
+			local unit=entry.unit
+			seen[entry.id]=true
+			local gap=GetUnitToUnitDistance(bot,unit)
+			local runeDistance=plan.openingRuneLocation and GetUnitToLocationDistance(unit,plan.openingRuneLocation) or -1
+			local health=J.GetHP(unit)
+			local reason=UnavailableReason(unit)
+			if not reason then
+				reason='staged'
+				result.available=result.available+1
+				if entry.id==plan.openingPicker then result.pickerAvailable=true end
+				if gap>650 then reason='outside_group_range'
+				elseif runeDistance>1200 then reason='outside_rune_range'
+				else
+					result.nearby=result.nearby+1
+					-- 地形只用于首次集合准入，进符后不重复集合检查或退回等待。
+					if plan.phase~='take' then
+						local safe,why=Geometry.ValidateLocalTerrainSegment(bot:GetLocation(),unit:GetLocation(),true)
+						if not safe then reason=why end
+					end
+				end
+			end
+			if reason=='staged' then result.staged=result.staged+1 end
+			result.members[#result.members+1]=string.format('%s:%s:hp%.2f:gap%.0f:rune%.0f',entry.id,reason,health,gap,runeDistance)
+		end
+	end
+	for id in pairs(plan.openingGroupIDs) do
+		if not seen[id] then result.members[#result.members+1]=tostring(id)..':unavailable' end
+	end
+	table.sort(result.members)
+	sight.group=result
+	return result
+end
+local function Outcome(status,reason) return {status=status,reason=reason} end
+
+function O.InWindow()
+	return DotaTime()<O.DEADLINE and (GetGameState()==GAME_STATE_PRE_GAME or GetGameState()==GAME_STATE_GAME_IN_PROGRESS)
+end
+function O.Valid(task)
+	if not task or task.kind~='opening' or not task.location then return false,'opening_invalid_plan' end
+	if not task.pickupIssuedAt and DotaTime()>=task.deadline then return false,'opening_deadline' end
+	if task.key~='mid' and (not task.openingRuneLocation or not task.snapshot or task.snapshot.rune~=task.key) then
+		return false,'opening_invalid_rune'
+	end
+	return true
+end
+function O.Evaluate(bot,active,fresh)
+	local memo=bot.THD_OpeningRune or {}
+	local plan=Copy(active or memo.seed)
+	if memo.done then return plan,Outcome('COMPLETE','opening_finished') end
+	if not O.InWindow() and not plan.pickupIssuedAt then return plan,Outcome('COMPLETE','opening_deadline') end
+	if not bot:IsAlive() or (bot:GetLevel()>1 and not plan.pickupIssuedAt) then return plan,Outcome('COMPLETE','opening_finished') end
+	local roster=Roster()
+	if not plan.kind then plan=NewPlan(bot,roster) end
+	if not plan then return nil,Outcome('INVALID','opening_no_assignment') end
+	local now=DotaTime()
+	-- 拾取者只在首次规划时选择；false也保留，不能以临时失能触发换人或重开任务。
+	if plan.openingPicker==nil then
+		plan.openingPicker=plan.key~='mid' and PickCollector(plan,roster) or false
+		plan.openingRole=plan.key=='mid' and 'mid_cover' or (plan.openingPicker==bot:GetPlayerID() and 'picker' or 'cover')
+	end
+	plan.phase=plan.phase or 'travel';plan.openingJourneyIndex=plan.openingJourneyIndex or 1
+	local sight=Observe(bot,plan,fresh)
+	local group=GroupStatus(bot,plan,sight,roster)
+	plan.openingEnemies,plan.openingRecent=#sight.enemies,sight.recentCount
+	plan.openingStaged,plan.openingNearby,plan.openingAvailable=group.staged,group.nearby,group.available
+	plan.openingMembers=table.concat(group.members,';')
+	plan.openingLowerCount,plan.openingAmbush=sight.lowerCount,sight.ambushIDs~=nil
+	local contest=Contest(bot,plan.openingRuneLocation or bot:GetLocation(),sight,roster)
+	plan.openingSupport,plan.openingThreats=contest.allies,contest.enemies
+	plan.openingRemembered,plan.openingOutnumbered=contest.remembered,contest.outnumbered
+	plan.openingSupportMembers=table.concat(contest.members,';')
+	plan.openingThreatMembers=table.concat(contest.enemyMembers,';')
+	-- 普通接触和受击交给原生战斗；明确人数劣势、低血量或原生撤退才结束抢符。
+	if J.IsRetreating(bot) or J.IsSeriouslyRetreating(bot) then return plan,Outcome('INVALID','opening_native_retreat') end
+	if bot:WasRecentlyDamagedByTower(2) then return plan,Outcome('INVALID','opening_tower_contact') end
+	local nearContest=sight.nearest<=1100 or (plan.openingRuneLocation and GetUnitToLocationDistance(bot,plan.openingRuneLocation)<=1400)
+	if contest.outnumbered and nearContest then
+		return plan,Outcome('INVALID',contest.lower and sight.ambushIDs and 'opening_lower_river_outnumbered' or 'opening_outnumbered')
+	end
+	-- 已发单继续沿用统一确认链的原期限；集合或进场规则不能重开拾取动作。
+	if plan.pickupIssuedAt then return plan end
+	if J.GetHP(bot)<HEALTH_TO_ADVANCE then return plan,Outcome('INVALID','opening_low_health') end
+	if plan.key=='mid' and now>=0 then return plan,Outcome('COMPLETE','opening_mid_to_lane') end
+	if now>=O.PICKUP_END then return plan,Outcome('COMPLETE','opening_to_lane') end
+	if plan.key~='mid' then
+		local status=GetRuneStatus(plan.key)
+		if now>=1.5 and status==RUNE_STATUS_MISSING and IsLocationVisible(plan.openingRuneLocation) then
+			return plan,Outcome('COMPLETE','opening_rune_absent')
+		end
+		if not plan.openingPicker or not group.pickerAvailable then return plan,Outcome('INVALID','opening_picker_unavailable') end
+		if plan.phase=='take' and (group.available<plan.openingRequired or group.nearby<plan.openingRequired) then
+			return plan,Outcome('INVALID','opening_support_lost')
+		end
+		if plan.phase=='take' and plan.openingLowerDefense
+		and (status~=RUNE_STATUS_AVAILABLE or not IsLocationVisible(plan.openingRuneLocation)) then
+			return plan,Outcome('INVALID','opening_lower_river_unavailable')
+		end
+	end
+	ApplyJourney(bot,plan)
+	if plan.phase=='wait' and plan.key~='mid' then
+		local status=GetRuneStatus(plan.key)
+		local eta=GetUnitToLocationDistance(bot,plan.openingRuneLocation)/math.max(1,bot:GetCurrentMovementSpeed())
+		local allowed=now>=-math.min(10,math.max(6,eta+2)) and not contest.outnumbered
+		if plan.openingLowerDefense then
+			-- Wasteland下河道门槛仍是刷新后、可见可用，并至少两人能够支援。
+			allowed=allowed and now>=0 and status==RUNE_STATUS_AVAILABLE and IsLocationVisible(plan.openingRuneLocation)
+		end
+		if allowed and group.staged>=plan.openingRequired and group.nearby>=plan.openingRequired then
+			plan.phase='take';plan.openingAdvanceAt=now
+		end
+	end
+	if plan.phase=='take' then
+		plan.location=plan.openingRole=='picker' and plan.openingRuneLocation or plan.openingCover
+	elseif plan.phase=='wait' then plan.location=plan.openingStage end
+	plan.reason='opening_'..plan.phase
+	plan.score=RemapValClamped(J.GetHP(bot),0.2,0.8,0,BOT_MODE_DESIRE_MODERATE)
+	return plan
+end
+function O.CombatContext(bot,heldArea)
+	local now=DotaTime()
+	local state=GetGameState()
+	if now<-60 or now>=O.COMBAT_END or (state~=GAME_STATE_PRE_GAME and state~=GAME_STATE_GAME_IN_PROGRESS) then return nil end
+	local seed=bot.THD_OpeningRune and bot.THD_OpeningRune.seed
+	if not seed or not bot:IsAlive() then return nil end
+	local target=bot:GetAttackTarget()
+	if not EnemyVisible(target) then target=bot:GetTarget() end
+	local targetPoint=EnemyVisible(target) and target:GetLocation() or nil
+	local area=heldArea
+	local nearest=math.huge
+	if not area then
+		-- 交接警戒不改变首轮分配；中路等其他组也不能零散追进河道的人数劣势。
+		local points={GetRuneSpawnLocation(RUNE_POWERUP_1),GetRuneSpawnLocation(RUNE_POWERUP_2)}
+		if seed.openingRuneLocation then points[#points+1]=seed.openingRuneLocation end
+		for _,point in ipairs(points) do
+			local distance=Geometry.Distance(targetPoint or bot:GetLocation(),point)
+			if distance<=1500 and distance<nearest then area,nearest=point,distance end
+		end
+	end
+	if not area or GetUnitToLocationDistance(bot,area)>(heldArea and 2400 or 1800) then return nil end
+	local point=targetPoint and Geometry.Distance(targetPoint,area)<=1500 and targetPoint or area
+	local sight=Observe(bot,seed,false)
+	local result=Copy(Contest(bot,point,sight,Roster()))
+	result.area,result.point,result.ambush=area,point,sight.ambushIDs~=nil
+	result.anchor=Anchor(seed.openingLane)
+	return result
+end
+function O.Commit(bot,task)
+	local memo=bot.THD_OpeningRune or {}
+	if not memo.seed then
+		memo.planSequence=(memo.planSequence or 0)+1
+		memo.seed={}
+		for _,key in ipairs({'kind','key','deadline','arrivalRadius','stallSeconds','openingLane','openingGroup',
+			'openingRuneLocation','openingStage','openingCover','openingPicker','openingRole','openingGoOut',
+			'openingGroupIDs','openingGroupCount','openingRequired','openingLowerDefense'}) do memo.seed[key]=task[key] end
+		memo.seed.openingPlanID=memo.planSequence
+	end
+	-- seed只存不可变分配；行程游标、阶段、进符标记始终留在同一活动任务上。
+	for key,value in pairs(memo.seed) do task[key]=value end
+	bot.THD_OpeningRune=memo
+	if not task.openingLeg or Geometry.Distance(task.openingLeg,task.location)>100 then
+		task.openingLeg=task.location;task.bestDistance=nil;task.progressAt=DotaTime()
+		task.openingRoute=nil;task.openingWait='await_first_move'
+	end
+end
+function O.Finish(bot,task,outcome)
+	if not task or task.kind~='opening' then return end
+	local memo=bot.THD_OpeningRune or {}
+	-- 成功、危险、失效或模式切出都关闭首轮；没有受压恢复和第二次接管。
+	memo.done=true;memo.reason=outcome.reason
+	bot.THD_OpeningRune=memo
+end
+
+function O.ConfirmLatePickup(bot,task)
+	local memo=bot.THD_OpeningRune
+	local seed=memo and memo.seed
+	if not task or task.kind~='opening' or not seed or not task.openingPlanID
+		or task.openingPlanID~=seed.openingPlanID or task.key~=seed.key or task.openingLane~=seed.openingLane then return false end
+	-- 迟到收据只补齐所属首轮计划的终态，不释放当前任务、清动作或覆盖后来普通符的会话。
+	O.Finish(bot,task,{status='COMPLETE',reason='rune_self_activation_confirmed_late'})
+	memo.completedSession=task.runeSession
+	return true
+end
+
+return O

@@ -6,6 +6,7 @@ local botName = bot:GetUnitName()
 local Utils = require(GetScriptDirectory()..'/THDFuncLib/utils')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Timer = require(GetScriptDirectory()..'/thd2_timer')
+local Clown = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/clown_avoidance')
 
 local IsAvoidingAbilityZone = false
 local IsAvoidingAbilityProjectile = false
@@ -28,6 +29,7 @@ local MINORIKO_BOX_ATTACK_RANGE_MARGIN = 100
 
 local specialTarget
 local yugi04Target
+local clownPlan
 
 local TEAM_ROAM_DESIRE_INTERVAL = 0.45
 local TEAM_ROAM_DESIRE_STAGGER = 0.07
@@ -42,6 +44,7 @@ local function ComputeDesire()
 	specialTarget = nil
 
 	local botMode = bot:GetActiveMode()
+	clownPlan=nil
 
 	-- 即时危险区规避高于普通撤退；其余特殊攻击在高风险撤退时全部让出。
 	if HasModifierThatNeedToAvoidEffects() then
@@ -49,6 +52,13 @@ local function ComputeDesire()
 		print("bot to avoid some abilities: " .. botName)
 		CandidateDebug.Note('danger_modifier')
 		return BOT_MODE_DESIRE_ABSOLUTE + 0.1
+	end
+	if not J.CanNotUseAction(bot) and not bot:IsRooted() then
+		clownPlan=Clown.PlanExit(bot,Tasks.Active(bot,'team_roam'))
+	end
+	if clownPlan then
+		CandidateDebug.Note('clown04_short_exit')
+		return BOT_MODE_DESIRE_ABSOLUTE+0.01
 	end
 
 	if J.Retreat.ShouldYield(bot, J.Retreat.HIGH) then
@@ -91,7 +101,8 @@ end
 
 function HasModifierThatNeedToAvoidEffects()
 	-- 危险 modifier 直接检查，避免普通模式缓存延迟即时规避。
-	local res = bot:HasModifier('modifier_thdots_clown04_debuff') -- 可能无视魔免的技能
+	-- 新原生入口和可见来源齐备时由风险判断处理；缺少能力/几何时保留原有退路。
+	local res = (bot:HasModifier('modifier_thdots_clown04_debuff') and not Clown.HasKnownSource(bot))
 	or bot:HasModifier('modifier_ability_thdots_tojiko05_debuff')
 	or bot:HasModifier('modifier_ability_thdots_child02_debuff')
 	return res
@@ -230,6 +241,7 @@ end
 
 local function TaskSafe(task)
 	if task == nil then return false end
+	if task.kind == 'clown_exit' then return Clown.ExitValid(bot,task) end
 	if task.kind == 'avoid' then return HasModifierThatNeedToAvoidEffects() end
 	if J.Retreat.ShouldYield(bot, J.Retreat.HIGH) or J.IsSeriouslyRetreating(bot) then return false end
 	if not Actions.ValidTarget(task.target) or not J.CanBeAttacked(task.target) then return false end
@@ -243,15 +255,16 @@ local function TaskSafe(task)
 end
 
 function GetDesire()
+	Clown.Pump(bot)
 	local active=Tasks.Active(bot,'team_roam')
 	if active ~= nil and not HasModifierThatNeedToAvoidEffects() and (not Tasks.Check(bot,'team_roam',TaskSafe(active))) then return 0 end
 	-- 危险modifier即时处理；普通候选允许短缓存，但缓存命中也重新验证句柄和安全。
 	local score
-	if HasModifierThatNeedToAvoidEffects() then score=ComputeDesire()
+	if HasModifierThatNeedToAvoidEffects() or Clown.HasKnownSource(bot) then score=ComputeDesire()
 	else score=Utils.GetCachedModeDesire(bot,'team_roam',ComputeDesire,TEAM_ROAM_DESIRE_INTERVAL) end
 	-- 空候选直接返回，避免高频缓存命中时仍构造候选表。
 	if score<=0 then Tasks.Release(bot,'team_roam','no_candidate');return 0 end
-	local candidate={kind=IsAvoidingAbilityZone and 'avoid' or IsYugi04 and 'yugi' or 'special',
+	local candidate=clownPlan or {kind=IsAvoidingAbilityZone and 'avoid' or IsYugi04 and 'yugi' or 'special',
 		target=IsYugi04 and yugi04Target or specialTarget, stallSeconds=4}
 	if candidate.kind=='avoid' then candidate.target=nil;candidate.location=J.GetTeamFountain();candidate.arrivalRadius=0;candidate.stallSeconds=2 end
 	candidate.reason=candidate.kind
@@ -264,7 +277,7 @@ end
 
 function OnStart()
 	Utils.NoteModeStart(bot,'team_roam')
-	Tasks.Start(bot,'team_roam')
+	Clown.BeginExit(bot,Tasks.Start(bot,'team_roam'))
 end
 function OnEnd() Tasks.Release(bot,'team_roam','mode_end') end
 
@@ -272,12 +285,18 @@ function Think()
 	Tasks.Commit(bot,'team_roam')
 	local task=Tasks.Active(bot,'team_roam')
 	if not Tasks.Check(bot,'team_roam',TaskSafe(task)) then return end
+	Clown.BeginExit(bot,task)
 	local IsAvoidingAbilityZone=task.kind=='avoid'
 	local IsAttackingSpecialUnit=task.kind=='special'
 	local IsYugi04=task.kind=='yugi'
 	local specialTarget,yugi04Target=task.target,task.target
     if not Timer.ShouldRunBotTask(bot, 'team_roam_think', 0.20, 0.03) then return end
     if J.CanNotUseAction(bot) then return end
+	if task.kind=='clown_exit' then
+		-- 固定出口完整执行；不会因debuff刚消失就恢复旧追击，也不进入额外桥接阶段。
+		Actions.Move(bot,task.location,32,'move',false,'clown_exit')
+		return
+	end
 
 	if IsAvoidingAbilityZone then
 		local avoidLoc = J.GetStableRandomLocation(bot, 'team_roam_avoid_zone', Utils.GetOffsetLocationTowardsTargetLocation(bot:GetLocation(), J.GetTeamFountain(), 600), 160, 240, 0.8)

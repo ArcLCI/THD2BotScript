@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Tasks=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
@@ -228,7 +229,7 @@ TryUseTP = function(bot, mission)
 		return false
 	end
 
-	bot:Action_UseAbilityOnLocation(tpScroll, plan.tpLocation)
+	bot:Action_UseAbilityOnLocation(tpScroll, plan.tpLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, tpScroll, "THDFuncLib/modes/roam/roam_gank.lua:anonymous:231", "Action_UseAbilityOnLocation", plan.tpLocation, nil, nil) end) end
 	Actions.NoteIssued(bot,'ability')
 	plan.tpIssued = true
 	plan.tpIssuedTime = DotaTime()
@@ -360,7 +361,7 @@ TryUseYumemiFlight = function(bot, mission)
 		return false
 	end
 
-	bot:Action_UseAbilityOnLocation(ability, plan.flightLocation)
+	bot:Action_UseAbilityOnLocation(ability, plan.flightLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/modes/roam/roam_gank.lua:anonymous:363", "Action_UseAbilityOnLocation", plan.flightLocation, nil, nil) end) end
 	Actions.NoteIssued(bot,'ability')
 	plan.flightIssued = true
 	plan.flightIssuedTime = DotaTime()
@@ -460,7 +461,7 @@ TryUseTwinGate = function(bot, mission)
 		return false
 	end
 
-	bot:Action_UseAbilityOnEntity(warp, plan.gateEntrance)
+	bot:Action_UseAbilityOnEntity(warp, plan.gateEntrance); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, warp, "THDFuncLib/modes/roam/roam_gank.lua:anonymous:463", "Action_UseAbilityOnEntity", plan.gateEntrance, nil, nil) end) end
 	Actions.NoteIssued(bot,'ability')
 	plan.gateIssued = true
 	plan.gateIssuedTime = DotaTime()
@@ -535,7 +536,7 @@ local function UseReadyConsumable(bot, mission, itemName, requester, castPhase)
 	if itemName == 'item_smoke_of_deceit' and Config.SMOKE_ENABLED ~= true then return false end
 	local item = Consumables.GetReadyItem(bot, itemName, requester)
 	if item == nil then return false end
-	bot:Action_UseAbility(item)
+	bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "THDFuncLib/modes/roam/roam_gank.lua:UseReadyConsumable:538", "Action_UseAbility", nil, nil, nil) end) end
 	Actions.NoteIssued(bot,'ability')
 	local marked, reason = Consumables.MarkCastIssued(bot, requester)
 	local attemptsField = itemName == 'item_smoke_of_deceit' and 'smokeCastAttempts' or 'dustCastAttempts'

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
@@ -24,47 +25,47 @@ function MyItemUsageThink()
 	if ( item_morenjingjuan~=nil and item_morenjingjuan:IsFullyCastable() )
 	then
 		--print("stun item exist")
-		local castItemMoRenDesire, castItemMoRenTarget = ConsiderItemRoot( item_morenjingjuan )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemRoot") end; local castItemMoRenDesire, castItemMoRenTarget = ConsiderItemRoot( item_morenjingjuan ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemMoRenDesire", "ConsiderItemRoot") end
 		if ( castItemMoRenDesire > 0 )
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_morenjingjuan, castItemMoRenTarget )
+			npcBot:Action_UseAbilityOnEntity( item_morenjingjuan, castItemMoRenTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_morenjingjuan, "ability_item_usage_elder_titan.lua:MyItemUsageThink:31", "Action_UseAbilityOnEntity", castItemMoRenTarget, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemMoRenDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_shield~=nil and item_shield:IsFullyCastable() )
 	then
-		local castItemShieldDesire = ConsiderItemShield(item_shield)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemShield") end; local castItemShieldDesire = ConsiderItemShield(item_shield); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemShieldDesire", "ConsiderItemShield") end
 		if ( castItemShieldDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_shield )
+			npcBot:Action_UseAbility( item_shield ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_shield, "ability_item_usage_elder_titan.lua:MyItemUsageThink:40", "Action_UseAbility", nil, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemShieldDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_speed~=nil and item_speed:IsFullyCastable() )
 	then
-		local castItemSpeedDesire = ConsiderItemSpeed( item_speed )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemSpeed") end; local castItemSpeedDesire = ConsiderItemSpeed( item_speed ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemSpeedDesire", "ConsiderItemSpeed") end
 		if ( castItemSpeedDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_speed )
+			npcBot:Action_UseAbility( item_speed ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_speed, "ability_item_usage_elder_titan.lua:MyItemUsageThink:49", "Action_UseAbility", nil, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemSpeedDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_feixiangjian~=nil and item_feixiangjian:IsFullyCastable() )
 	then
-		local castItemFeiXiangJianDesire, castItemFeiXiangJianTarget = ConsiderItemFeiXiangJian( item_feixiangjian )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemFeiXiangJian") end; local castItemFeiXiangJianDesire, castItemFeiXiangJianTarget = ConsiderItemFeiXiangJian( item_feixiangjian ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemFeiXiangJianDesire", "ConsiderItemFeiXiangJian") end
 		if ( castItemFeiXiangJianDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_feixiangjian, castItemFeiXiangJianTarget )
+			npcBot:Action_UseAbilityOnEntity( item_feixiangjian, castItemFeiXiangJianTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_feixiangjian, "ability_item_usage_elder_titan.lua:MyItemUsageThink:58", "Action_UseAbilityOnEntity", castItemFeiXiangJianTarget, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemFeiXiangJianDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_kafziel~=nil and item_kafziel:IsFullyCastable() )
 	then
-		local castItemKafzielDesire, castItemKafzielTarget = ConsiderItemKafziel( item_kafziel )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemKafziel") end; local castItemKafzielDesire, castItemKafzielTarget = ConsiderItemKafziel( item_kafziel ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemKafzielDesire", "ConsiderItemKafziel") end
 		if ( castItemKafzielDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_kafziel, castItemKafzielTarget )
+			npcBot:Action_UseAbilityOnEntity( item_kafziel, castItemKafzielTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_kafziel, "ability_item_usage_elder_titan.lua:MyItemUsageThink:67", "Action_UseAbilityOnEntity", castItemKafzielTarget, "ability_item_usage_elder_titan.lua:MyItemUsageThink:castItemKafzielDesire", nil) end) end
 			return
 		end
 	end
@@ -73,11 +74,13 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
 	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 
 
 	local npcBot = GetBot()
@@ -90,26 +93,28 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_komachi04" )
 
 	-- Consider using each ability
-	cast01Desire = ConsiderAbilityKomachi01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityKomachi01") end; cast01Desire = ConsiderAbilityKomachi01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityKomachi01") end
 	if ( cast01Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability01)
+		npcBot:Action_UseAbility( ability01); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_elder_titan.lua:AbilityUsageThink:96", "Action_UseAbility", nil, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast03Desire = ConsiderAbilityKomachi03()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityKomachi03") end; cast03Desire = ConsiderAbilityKomachi03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityKomachi03") end
 	if ( cast03Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability03)
+		npcBot:Action_UseAbility( ability03); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_elder_titan.lua:AbilityUsageThink:103", "Action_UseAbility", nil, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
-	cast04Desire, cast04Target = ConsiderAbilityKomachi04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityKomachi04") end; cast04Desire, cast04Target = ConsiderAbilityKomachi04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityKomachi04") end
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnEntity( ability04, cast04Target )
+		npcBot:Action_UseAbilityOnEntity( ability04, cast04Target ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_elder_titan.lua:AbilityUsageThink:110", "Action_UseAbilityOnEntity", cast04Target, "ability_item_usage_elder_titan.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -134,7 +139,7 @@ function ConsiderAbilityKomachi01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi01", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi01:137") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local nCastRange = 300
@@ -147,11 +152,11 @@ function ConsiderAbilityKomachi01()
 				npcEnemy:HasModifier("modifier_item_morenjingjuan_antiblink") and
 				GetUnitToUnitDistance( npcBot, npcEnemy ) < npcBot:GetAttackRange())
 			then
-				return BOT_ACTION_DESIRE_NONE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi01", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi01:150") end; return BOT_ACTION_DESIRE_NONE
 			end
 			if (npcBot:IsFacingLocation( npcEnemy:GetLocation(), 90 ) and CanCastKomachi01OnTarget(npcEnemy) and not IsPossibleIllusion( npcEnemy ))
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi01", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi01:154") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 	end
@@ -160,9 +165,9 @@ function ConsiderAbilityKomachi01()
 		npcBot:GetHealth() < npcBot:GetMaxHealth() * 0.3 and
 		npcBot:IsFacingLocation(GetShopLocation(npcBot:GetTeam(),SHOP_HOME), 90))
 	then
-		return BOT_ACTION_DESIRE_HIGH
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi01", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi01:163") end; return BOT_ACTION_DESIRE_HIGH
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi01", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi01:165") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -174,7 +179,7 @@ function ConsiderAbilityKomachi03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:177") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	--local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 1600, true, BOT_MODE_NONE )
@@ -208,26 +213,26 @@ function ConsiderAbilityKomachi03()
 			)
 			if (incomingDamage ~= nil and incomingDamage > defense.health-defense.maxHealth*kill_coef)
 			then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:211") end; return BOT_ACTION_DESIRE_HIGH
 			end
 			-- 打伤害
 			if ( soul_time > 0.1 and soul_time <= 1.0 )
 			then
-				return BOT_ACTION_DESIRE_MODERATE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:216") end; return BOT_ACTION_DESIRE_MODERATE
 			end
 			if ( soul_num == 12 )
 			then
-				return BOT_ACTION_DESIRE_MODERATE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:220") end; return BOT_ACTION_DESIRE_MODERATE
 			end
 			if (IsRetreating(npcBot, 'ability_thdots_komachi03') and
 				npcBot:GetHealth() < npcBot:GetMaxHealth()*0.3) then
-				return BOT_ACTION_DESIRE_HIGH
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:224") end; return BOT_ACTION_DESIRE_HIGH
 			end
 		end
 		end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi03", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi03:230") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -239,7 +244,7 @@ function ConsiderAbilityKomachi04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi04", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi04:242") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
 	local nCastRange = ability04:GetCastRange()
@@ -258,13 +263,13 @@ function ConsiderAbilityKomachi04()
 					npcEnemy:GetUnitName() == "npc_dota_hero_dark_seer" or
 					npcEnemy:GetUnitName() == "npc_dota_hero_naga_siren" )
 				then
-					return BOT_ACTION_DESIRE_HIGH, npcEnemy
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi04", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi04:261") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 				end
 			end
 		end
 		if (target_cache ~= nil)
 		then
-			return BOT_ACTION_DESIRE_HIGH, target_cache
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi04", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi04:267") end; return BOT_ACTION_DESIRE_HIGH, target_cache
 		end
 	end
 	local kill_coef = 0.25
@@ -274,9 +279,9 @@ function ConsiderAbilityKomachi04()
 	do
 		if (CanCastKomachi04OnTarget( npcEnemy ) and npcEnemy:GetHealth() < npcEnemy:GetMaxHealth()*kill_coef and not IsPossibleIllusion( npcEnemy ))
 		then
-			return BOT_ACTION_DESIRE_HIGH, npcEnemy
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi04", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi04:277") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityKomachi04", "ability_item_usage_elder_titan.lua:ConsiderAbilityKomachi04:280") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 

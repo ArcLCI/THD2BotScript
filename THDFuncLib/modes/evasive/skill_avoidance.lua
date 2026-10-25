@@ -256,7 +256,7 @@ function Skill.GetDesire(bot)
 	if not Z.Enabled() or not Safe(false,function() return bot:IsAlive() end) then
 		Release(bot,state,'disabled_or_dead',false);Z.Update(bot);return BOT_MODE_DESIRE_NONE
 	end
-	local now,rawZones=Now(),Z.Get(bot)
+	local now,rawZones=Now(),Z.GetLegacy(bot)
 	AuditRoute(bot,state,rawZones)
 	if #rawZones==0 and not (state.active and Protected(bot)) then Release(bot,state,'source_expired',false);state.boundaries={};state.bridgeUsed={};state.bridgeAttempts={};state.bridgeDiagnostics={};return BOT_MODE_DESIRE_NONE end
 	local ctx=DecisionContext(bot,state)
@@ -331,7 +331,7 @@ function Skill.Think(bot)
 		if not state.acquired then Release(bot,state,'protected_before_start',false);return true end
 		NoteProtected(bot,state);return true
 	end
-	local now,rawZones=Now(),Z.Get(bot)
+	local now,rawZones=Now(),Z.GetLegacy(bot)
 	local ctx=DecisionContext(bot,state)
 	local zones=Threat.SelectZones(bot,rawZones,ctx,ctx.goal,'escape')
 	if not Z.Enabled() then Release(bot,state,'disabled',false);return true end
@@ -396,7 +396,7 @@ function Skill.ResolveMove(bot,owner,goal)
 	if not Z.Enabled() then state.route=nil;return goal,'original' end
 	if state.active or Protected(bot) then return nil,'protected' end
 	if Safe(false,function() return bot:IsInvulnerable() end) then state.route=nil;return goal,'original' end
-	local now,rawZones=Now(),Z.Get(bot)
+	local now,rawZones=Now(),Z.GetLegacy(bot)
 	AuditRoute(bot,state,rawZones)
 	local ctx=#rawZones>0 and Threat.Context(bot) or nil
 	local zones=ctx and Threat.SelectZones(bot,rawZones,ctx,goal,owner) or {}

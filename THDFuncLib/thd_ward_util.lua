@@ -418,6 +418,9 @@ end
 
 local IsPinged = false
 function X.GetItemWard(bot)
+	-- 先验证句柄；非同队单位必须当前可见，才能读取装备槽。
+	if bot == nil or bot:IsNull()
+		or (bot:GetTeam() ~= GetTeam() and not bot:CanBeSeen()) then return nil end
 	for i = 0, 8
     do
 		local item = bot:GetItemInSlot(i)

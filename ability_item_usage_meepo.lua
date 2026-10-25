@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -27,10 +28,10 @@ function MyItemUsageThink()
 
 	if ( item_jump~=nil and item_jump:IsFullyCastable() )
 	then
-		local castItemJumpDesire, castItemJumpTarget = ConsiderItemJump( item_jump )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemJump") end; local castItemJumpDesire, castItemJumpTarget = ConsiderItemJump( item_jump ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemJumpDesire", "ConsiderItemJump") end
 		if ( castItemJumpDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnLocation( item_jump, castItemJumpTarget)
+			npcBot:Action_UseAbilityOnLocation( item_jump, castItemJumpTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_jump, "ability_item_usage_meepo.lua:MyItemUsageThink:33", "Action_UseAbilityOnLocation", castItemJumpTarget, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemJumpDesire", nil) end) end
 			return
 		end
 	end
@@ -38,21 +39,21 @@ function MyItemUsageThink()
 	if ( item_stun~=nil and item_stun:IsFullyCastable() )
 	then
 		--print("stun item exist")
-		local castItemStunDesire, castItemStunTarget = ConsiderItemStun(item_stun)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; local castItemStunDesire, castItemStunTarget = ConsiderItemStun(item_stun); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemStunDesire", "ConsiderItemStun") end
 		if ( castItemStunDesire > 0 )
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_stun, castItemStunTarget )
+			npcBot:Action_UseAbilityOnEntity( item_stun, castItemStunTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_stun, "ability_item_usage_meepo.lua:MyItemUsageThink:45", "Action_UseAbilityOnEntity", castItemStunTarget, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemStunDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_speed~=nil and item_speed:IsFullyCastable() )
 	then
-		local castItemSpeedDesire = ConsiderItemSpeed( item_speed )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemSpeed") end; local castItemSpeedDesire = ConsiderItemSpeed( item_speed ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemSpeedDesire", "ConsiderItemSpeed") end
 		if ( castItemSpeedDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_speed )
+			npcBot:Action_UseAbility( item_speed ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_speed, "ability_item_usage_meepo.lua:MyItemUsageThink:55", "Action_UseAbility", nil, "ability_item_usage_meepo.lua:MyItemUsageThink:castItemSpeedDesire", nil) end) end
 			return
 		end
 	end
@@ -61,11 +62,13 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
 	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 
 
 	local npcBot = GetBot()
@@ -78,28 +81,30 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_Jyoon_4" )
 
 	-- Consider using each ability
-	cast02Desire, cast02Location = ConsiderAbilityJyoon02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityJyoon02") end; cast02Desire, cast02Location = ConsiderAbilityJyoon02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityJyoon02") end
 	if ( cast02Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location )
+		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_meepo.lua:AbilityUsageThink:84", "Action_UseAbilityOnLocation", cast02Location, "ability_item_usage_meepo.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-	cast03Desire = ConsiderAbilityJyoon03()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityJyoon03") end; cast03Desire = ConsiderAbilityJyoon03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityJyoon03") end
 	if ( cast03Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability03)
+		npcBot:Action_UseAbility( ability03); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_meepo.lua:AbilityUsageThink:91", "Action_UseAbility", nil, "ability_item_usage_meepo.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
-	cast04Desire = ConsiderAbilityJyoon04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityJyoon04") end; cast04Desire = ConsiderAbilityJyoon04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_meepo.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityJyoon04") end
 
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability04)
+		npcBot:Action_UseAbility( ability04); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_meepo.lua:AbilityUsageThink:99", "Action_UseAbility", nil, "ability_item_usage_meepo.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -122,7 +127,7 @@ function ConsiderAbilityJyoon02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE,0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:125") end; return BOT_ACTION_DESIRE_NONE,0
 	end
 
 	local nCastRange = 700
@@ -133,25 +138,26 @@ function ConsiderAbilityJyoon02()
 		or npcBot:GetActiveMode() == BOT_MODE_GANK
 		or IsRetreating(npcBot, 'ability_thdots_Jyoon_2') )
 		and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_HIGH ) then
-		local locationAoE = CachedFindAoELocation( npcBot, 60001, true, true, npcBot:GetLocation(), nCastRange, nRadius, 0, 0 )
+		-- 英雄进攻选点排除可疑幻象，返回人数按最终生效范围复核。
+		local locationAoE = FindEnemyHeroAoELocation( npcBot, 60001, npcBot:GetLocation(), nCastRange, nRadius, 0, 0 , {filter = CanCastJyoon02OnTarget, allowIllusions = IsRetreating(npcBot, 'ability_thdots_Jyoon_2')})
 		if locationAoE.count > 1 then
-			return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:138") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 		end
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + nRadius, true, BOT_MODE_NONE )
 	for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 	do
-		if ( npcBot:GetTarget() == npcEnemy and CanCastJyoon02OnTarget( npcEnemy )  )
+		if ( npcBot:GetTarget() == npcEnemy and CanCastJyoon02OnTarget( npcEnemy ) and not IsPossibleIllusion(npcEnemy) )
 		then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:147") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
 		end
 
 		if ( npcBot:WasRecentlyDamagedByHero( npcEnemy, 2.0 ) )
 		then
 			if ( CanCastJyoon02OnTarget( npcEnemy ) and not IsPossibleIllusion( npcEnemy ))
 			then
-				return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:154") end; return BOT_ACTION_DESIRE_MODERATE, npcEnemy:GetLocation()
 			end
 		end
 	end
@@ -166,14 +172,14 @@ function ConsiderAbilityJyoon02()
 
 		if ( npcTarget ~= nil )
 		then
-			if ( CanCastJyoon02OnTarget( npcTarget ) )
+			if ( CanCastJyoon02OnTarget( npcTarget ) and not IsPossibleIllusion(npcTarget) )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:171") end; return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE,0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon02", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon02:176") end; return BOT_ACTION_DESIRE_NONE,0
 end
 
 
@@ -186,7 +192,7 @@ function ConsiderAbilityJyoon03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon03", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon03:189") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local nRadius = 750
@@ -199,11 +205,11 @@ function ConsiderAbilityJyoon03()
 		do
 			if ( npcEnemy ~= nil and not IsPossibleIllusion( npcEnemy ))
 			then
-				return BOT_ACTION_DESIRE_MODERATE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon03", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon03:202") end; return BOT_ACTION_DESIRE_MODERATE
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon03", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon03:206") end; return BOT_ACTION_DESIRE_NONE
 
 end
 
@@ -216,24 +222,26 @@ function ConsiderAbilityJyoon04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon04", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon04:219") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local nCastRange = 200
 	if (( npcBot:GetActiveMode() == BOT_MODE_ATTACK or npcBot:GetActiveMode() == BOT_MODE_GANK) and npcBot:GetActiveModeDesire() >= BOT_MODE_DESIRE_MODERATE )
 	then
 		local tableNearbyEnemyHeroes = npcBot:GetNearbyHeroes( nCastRange , true, BOT_MODE_NONE )
+		-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+		if not IsRetreating(npcBot, 'ability_thdots_Jyoon_4') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end
 		if #tableNearbyEnemyHeroes > 1 then
-			return BOT_ACTION_DESIRE_HIGH
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon04", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon04:227") end; return BOT_ACTION_DESIRE_HIGH
 		else
 			for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 			do
 				if (GetCapability(npcEnemy) > GetCapability(npcBot) or npcBot:GetHealth() < npcEnemy:GetHealth()) and not npcEnemy:IsAttackImmune() then
-					return BOT_ACTION_DESIRE_HIGH
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon04", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon04:232") end; return BOT_ACTION_DESIRE_HIGH
 				end
 			end
 		end
 	end
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityJyoon04", "ability_item_usage_meepo.lua:ConsiderAbilityJyoon04:237") end; return BOT_ACTION_DESIRE_NONE
 end
 

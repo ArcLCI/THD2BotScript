@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 -- 后手核心的有界站位/跟进任务；原生动态系数仍只负责放行后的战斗积极性。
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
@@ -276,7 +277,7 @@ function G.Update(bot)
 	if item and travel>200 and travel<=Special(item,'AbilityCastRange',499)-30 and window>0.6+bot:GetAttackPoint() then
 		state.pendingJump={handle=item,cooldown=item:GetCooldownTimeRemaining(),origin=bot:GetLocation(),expires=now+item:GetCastPoint()+0.8}
 		state.phase='jump';state.expires=now+1.8
-		bot:Action_UseAbilityOnLocation(item,landing);Actions.NoteIssued(bot,'tei_follow_jump',nil,landing)
+		bot:Action_UseAbilityOnLocation(item,landing); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "THDFuncLib/heroes/tei/tei_engagement.lua:G.Update:279", "Action_UseAbilityOnLocation", landing, nil, nil) end) end;Actions.NoteIssued(bot,'tei_follow_jump',nil,landing)
 		Log(bot,state,'jump','safe_landing');return true
 	end
 	local needed=math.max(0,distance-bot:GetAttackRange()+30)/math.max(1,bot:GetCurrentMovementSpeed())+bot:GetAttackPoint()+0.35

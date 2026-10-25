@@ -3,6 +3,8 @@ local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidanc
 local G = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local Diagnostics = require(GetScriptDirectory()..'/THDFuncLib/bot_diagnostics_config')
 local Zones = {}
+-- 临时关闭早苗圈的旧Evasive躲避；保留观测与原生输入，其他技能不受此开关影响。
+Zones.SANAE_LEGACY_AVOIDANCE_ENABLED = false
 -- 正常仅保留来源、租约和失败；详细候选/轨迹按需启用。
 local detailedEvents={near_impact=true,escape_move=true,escape_request_boundary=true,escape_release_boundary=true,escape_exit_boundary=true,route_choice=true,detour_candidate=true,detour_fallback=true,local_goal_probe=true,bridge_path_probe=true,bridge_budget_plan=true,bridge_move=true,bridge_gate=true,route_move=true,move_intent=true}
 local Effects = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_effects')
@@ -121,5 +123,23 @@ function Zones.Get(bot)
 		state.loggedSignature=signature
 	end
 	return result
+end
+-- Clown由原生软成本/目标准入和一次短出口处理，不能再进入旧Evasive执行器。
+function Zones.GetLegacy(bot)
+	local result={}
+	for _,zone in ipairs(Zones.Get(bot)) do
+		local profile=Effects.Get(zone.abilityId)
+		if not (profile and profile.pathOnly) then table.insert(result,zone) end
+	end
+	-- 早苗使用独立开关；原生发布仍读取未过滤的Get，Clown的pathOnly过滤保持。
+	if Zones.SANAE_LEGACY_AVOIDANCE_ENABLED then
+		local ok,Native=pcall(require,GetScriptDirectory()..'/THDFuncLib/native_skill_path')
+		if not ok or type(Native)~='table' or type(Native.SuppressSanae)~='function' then return result end
+		local managed,suppress=pcall(Native.SuppressSanae,bot)
+		if not managed or not suppress then return result end
+	end
+	local kept={}
+	for _,zone in ipairs(result) do if zone.abilityId~='ability_thdots_sanae01' then kept[#kept+1]=zone end end
+	return kept
 end
 return Zones

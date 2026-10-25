@@ -1,6 +1,10 @@
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local Utils = require(GetScriptDirectory()..'/THDFuncLib/utils')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+local Yuyuko = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuyuko/yuyuko_state')
+local Larva = require(GetScriptDirectory()..'/THDFuncLib/heroes/larva/larva_state')
+local Youmu = require(GetScriptDirectory()..'/THDFuncLib/heroes/youmu/youmu_engagement')
 local configLoaded, Config = pcall(require, GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
 if not configLoaded or type(Config) ~= 'table' then Config = {} end
 local Auxiliary = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_auxiliary')
@@ -85,6 +89,7 @@ RouterDebugStatus('loaded enabled=' .. tostring(IsGankEnabled()), true)
 function GetDesire()
 	local currentBot = RefreshBot()
 	if currentBot == nil then CandidateDebug.Note('invalid_bot'); return BOT_MODE_DESIRE_NONE end
+	if Actions.HinaProtected(currentBot) then return BOT_MODE_DESIRE_NONE end
 	if J.IsKasenActionProtected(currentBot) then return BOT_MODE_DESIRE_NONE end
 	if currentBot.THD_TeiBackstep~=nil and currentBot.THD_TeiBackstep.phase=='turn' then return BOT_MODE_DESIRE_NONE end
 	if J.IsTeiActionProtected(currentBot) then
@@ -215,6 +220,17 @@ local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/ex
 local Execution=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_execution')
 local LegacyGetDesire,LegacyOnStart,LegacyOnEnd,LegacyThink=GetDesire,OnStart,OnEnd,Think
 function GetDesire()
+	local protectedBot=RefreshBot()
+	-- 妖梦只为Q确认落地后的安全首击申请短交接，不参与普通游走评分。
+	if protectedBot then local desire=Youmu.FollowDesire(protectedBot);if desire>0 then return desire end end
+	-- 拉尔瓦只为已提交的技能/位移申请1.01，普通候选不参与模式竞争。
+	if protectedBot then local desire=Larva.GetDesire(protectedBot);if desire>0 then return desire end end
+	if protectedBot and Actions.HinaProtected(protectedBot) then return BOT_MODE_DESIRE_NONE end
+	-- 已提交的跳大不走普通执行器的低频候选缓存，也不受原active mode限制。
+	if protectedBot then local desire=Yuyuko.GetDesire(protectedBot);if desire>0 then return desire end end
+	if protectedBot and Actions.DaiyouseiProtected(protectedBot) then
+		return protectedBot:GetActiveMode()==BOT_MODE_ROAM and BOT_MODE_DESIRE_ABSOLUTE or BOT_MODE_DESIRE_NONE
+	end
 	if not ExecutionConfig.RoamEnabled() then return LegacyGetDesire() end
 	local current=RefreshBot()
 	if not current then return BOT_MODE_DESIRE_NONE end
@@ -222,14 +238,28 @@ function GetDesire()
 	return Execution.GetDesire(current)
 end
 function OnStart()
+	local current=RefreshBot()
+	if current and Youmu.FollowDesire(current)>0 then Youmu.FollowModeStarted(current);return end
+	-- 生命周期进入ROAM时不提交旧候选，避免辅助任务的启动动作覆盖Q。
+	if current and Larva.Protected(current) then return end
 	if not ExecutionConfig.RoamEnabled() then return LegacyOnStart() end
-	local current=RefreshBot();if current then Utils.NoteModeStart(current,'roam');Execution.OnStart(current) end
+	if current then Utils.NoteModeStart(current,'roam');Execution.OnStart(current) end
 end
 function OnEnd()
+	local current=RefreshBot()
+	if current then Youmu.EndFollowMode(current,'follow_mode_preempted') end
+	if current and Larva.Protected(current) then return end
 	if not ExecutionConfig.RoamEnabled() then return LegacyOnEnd() end
-	local current=RefreshBot();if current then Execution.OnEnd(current) end
+	if current then Execution.OnEnd(current) end
 end
 function Think()
+	local protectedBot=RefreshBot()
+	-- 首击仍由英雄入口按Ex/R/E优先级只发一次；模式本身不发移动或重复攻击。
+	if protectedBot and Youmu.FollowDesire(protectedBot)>0 then Youmu.FollowModeStarted(protectedBot);return end
+	if protectedBot and Larva.GetDesire(protectedBot)>0 then Larva.Think(protectedBot);return end
+	if protectedBot and Actions.HinaProtected(protectedBot) then return end
+	if protectedBot and Yuyuko.GetDesire(protectedBot)>0 then Yuyuko.Think(protectedBot);return end
+	if protectedBot and Actions.DaiyouseiProtected(protectedBot) then return end
 	if not ExecutionConfig.RoamEnabled() then return LegacyThink() end
 	local current=RefreshBot();if current then Execution.Think(current) end
 end

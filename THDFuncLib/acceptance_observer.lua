@@ -1,5 +1,6 @@
 -- 仅采样自身状态；不发单、不扫描敌人，也不把游戏侧信息回传决策。
 local O = { ENABLED = true }
+local CounterplayTrace = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_trace')
 local Build = require(GetScriptDirectory()..'/THDFuncLib/acceptance_build')
 local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local function Token(value) return tostring(value):gsub('%s','_') end
@@ -27,6 +28,8 @@ local function Sample(bot,source)
 		bot:GetAttackTarget() and 'present' or 'none',tostring(protected),tostring(channel),tostring(phase),Token(source or 'ability_or_item')))
 end
 function O.Pump(bot,source)
+	-- 独立于状态采样开关/限频，死亡期间也结算既有装备观察。
+	pcall(CounterplayTrace.Poll,bot)
 	if not O.ENABLED then return end
 	-- 诊断失败只关闭观察器，不能阻断技能/物品入口。
 	local ok,err=pcall(Sample,bot,source)

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 
@@ -193,19 +194,19 @@ end
 
 local function UseNoTarget(bot, handle, modifierName)
 	MarkPendingAction(bot, handle, modifierName)
-	bot:Action_UseAbility(handle)
+	bot:Action_UseAbility(handle); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, handle, "ability_item_usage_tidehunter.lua:UseNoTarget:196", "Action_UseAbility", nil, nil, nil) end) end
 	return true
 end
 
 local function UseOnEntity(bot, handle, target, modifierName)
 	MarkPendingAction(bot, handle, modifierName)
-	bot:Action_UseAbilityOnEntity(handle, target)
+	bot:Action_UseAbilityOnEntity(handle, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, handle, "ability_item_usage_tidehunter.lua:UseOnEntity:202", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 	return true
 end
 
 local function UseOnLocation(bot, handle, location, modifierName)
 	MarkPendingAction(bot, handle, modifierName)
-	bot:Action_UseAbilityOnLocation(handle, location)
+	bot:Action_UseAbilityOnLocation(handle, location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, handle, "ability_item_usage_tidehunter.lua:UseOnLocation:208", "Action_UseAbilityOnLocation", location, nil, nil) end) end
 	return true
 end
 
@@ -373,14 +374,14 @@ local function UseTossDestination(bot, ability, destination)
 end
 
 local function ConsiderEmergencyMist(bot, ability, profile)
-	if not IsCastable(ability) or bot:HasModifier(MIST_MODIFIER) then return false end
+	if not IsCastable(ability) or bot:HasModifier(MIST_MODIFIER) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderEmergencyMist", "ability_item_usage_tidehunter.lua:ConsiderEmergencyMist:376") end; return false end
 	local enemies = CountVisibleEnemies(bot, 800)
-	if enemies == 0 then return false end
+	if enemies == 0 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderEmergencyMist", "ability_item_usage_tidehunter.lua:ConsiderEmergencyMist:378") end; return false end
 
 	local hp = J.GetHP(bot)
-	if hp <= 0.28 then return true end
+	if hp <= 0.28 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderEmergencyMist", "ability_item_usage_tidehunter.lua:ConsiderEmergencyMist:381") end; return true end
 	local retreatLimit = profile == BotProfile.FRONTLINE and 0.48 or 0.36
-	return hp <= retreatLimit
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderEmergencyMist", "ability_item_usage_tidehunter.lua:ConsiderEmergencyMist:383") end; return hp <= retreatLimit
 		and J.IsSeriouslyRetreating(bot)
 		and bot:WasRecentlyDamagedByAnyHero(2.5)
 end
@@ -971,7 +972,7 @@ local function TryRetreatEnemyHeroToss(bot, ability)
 end
 
 local function ConsiderTossInterrupt(bot, ability)
-	if not IsCastable(ability) then return nil end
+	if not IsCastable(ability) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTossInterrupt", "ability_item_usage_tidehunter.lua:ConsiderTossInterrupt:974") end; return nil end
 	local radius = GetTossRadius(ability)
 	local castRange = GetTossCastRange(ability)
 	local payloadState = CapturePayloadState(bot, radius)
@@ -980,10 +981,10 @@ local function ConsiderTossInterrupt(bot, ability)
 		and not IsHardDisabled(enemy)
 		and (enemy:IsChanneling() or IsTeleporting(enemy))
 		then
-			return enemy
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTossInterrupt", "ability_item_usage_tidehunter.lua:ConsiderTossInterrupt:983") end; return enemy
 		end
 	end
-	return nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderTossInterrupt", "ability_item_usage_tidehunter.lua:ConsiderTossInterrupt:986") end; return nil
 end
 
 GetTossDamage = function(bot, ability)
@@ -996,7 +997,7 @@ GetTossDamage = function(bot, ability)
 end
 
 local function ConsiderToss(bot, ability)
-	if not IsCastable(ability) then return nil end
+	if not IsCastable(ability) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderToss", "ability_item_usage_tidehunter.lua:ConsiderToss:999") end; return nil end
 	local radius = GetTossRadius(ability)
 	local castRange = GetTossCastRange(ability)
 	local enemies = CachedGetNearbyHeroes(bot, castRange, true, BOT_MODE_NONE)
@@ -1011,7 +1012,7 @@ local function ConsiderToss(bot, ability)
 		then
 			local destination = payload == enemy
 				and FindTacticalEnemyTossDestination(bot, enemy, ability) or nil
-			return enemy, destination
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderToss", "ability_item_usage_tidehunter.lua:ConsiderToss:1014") end; return enemy, destination
 		end
 	end
 
@@ -1023,14 +1024,14 @@ local function ConsiderToss(bot, ability)
 		or payload == nil
 		or IsHardDisabled(target)
 	then
-		return nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderToss", "ability_item_usage_tidehunter.lua:ConsiderToss:1026") end; return nil
 	end
 	local allies = #CachedGetNearbyHeroes(bot, 1000, false, BOT_MODE_NONE) + 1
 	local nearbyEnemies = CountVisibleEnemies(bot, 1000)
-	if nearbyEnemies > allies + 1 then return nil end
+	if nearbyEnemies > allies + 1 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderToss", "ability_item_usage_tidehunter.lua:ConsiderToss:1030") end; return nil end
 	local destination = payload == target
 		and FindTacticalEnemyTossDestination(bot, target, ability) or nil
-	return target, destination
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderToss", "ability_item_usage_tidehunter.lua:ConsiderToss:1033") end; return target, destination
 end
 
 local function TryUseShield(bot)
@@ -1040,7 +1041,7 @@ local function TryUseShield(bot)
 	if bot:HasModifier(modifier) then return false end
 
 	local enemyCount = CountVisibleEnemies(bot, 1200)
-	local sharedDesire = ConsiderItemShield(item)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemShield") end; local sharedDesire = ConsiderItemShield(item); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:TryUseShield:sharedDesire", "ConsiderItemShield") end
 	local preCommit = enemyCount >= 2 and (J.IsGoingOnSomeone(bot) or J.IsInTeamFight(bot, 1200))
 	local underPressure = enemyCount > 0 and bot:WasRecentlyDamagedByAnyHero(2.0) and J.GetHP(bot) < 0.70
 	if preCommit or underPressure or (sharedDesire ~= nil and sharedDesire > BOT_ACTION_DESIRE_NONE) then
@@ -1091,7 +1092,7 @@ local function TryUseDirectedJump(bot)
 	local item = GetDirectedJumpItem()
 	if item == nil then return false end
 	local castRange = item:GetName() == "item_nb9ball" and 999 or 499
-	local desire, location = ConsiderItemJump(item, 100, 600, castRange)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemJump") end; local desire, location = ConsiderItemJump(item, 100, 600, castRange); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:TryUseDirectedJump:desire", "ConsiderItemJump") end
 	if desire ~= nil and desire > BOT_ACTION_DESIRE_NONE and IsSafeJumpLocation(location) then
 		return UseOnLocation(bot, item, location, nil)
 	end
@@ -1102,7 +1103,7 @@ local function TryUseSmashBlade(bot, profile)
 	if profile ~= BotProfile.DAMAGE then return false end
 	local item = GetReadyItem("item_yuetufensuijvren")
 	if item == nil then return false end
-	local desire, target = ConsiderItemStun(item)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; local desire, target = ConsiderItemStun(item); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:TryUseSmashBlade:desire", "ConsiderItemStun") end
 	if desire ~= nil and desire > BOT_ACTION_DESIRE_NONE
 	and IsValidEnemyHero(bot, target)
 	and not IsHardDisabled(target)
@@ -1116,7 +1117,7 @@ end
 local function TryUseHorseKing(bot)
 	local item = GetReadyItem("item_horse_king")
 	if item == nil then return false end
-	local desire = ConsiderItemHorseKing(item)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local desire = ConsiderItemHorseKing(item); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:TryUseHorseKing:desire", "ConsiderItemHorseKing") end
 	if desire ~= nil and desire > BOT_ACTION_DESIRE_NONE then
 		local modifier = bot:HasModifier(HORSE_KING_MODIFIER) and nil or HORSE_KING_MODIFIER
 		return UseNoTarget(bot, item, modifier)
@@ -1151,8 +1152,8 @@ local function TryUseActiveItems(bot, profile, mist)
 end
 
 local function ConsiderUltimate(bot, ability, profile)
-	if not IsCastable(ability) or bot:HasModifier(ULTIMATE_MODIFIER) or J.IsRetreating(bot) then return false end
-	if J.GetHP(bot) <= 0.28 then return false end
+	if not IsCastable(ability) or bot:HasModifier(ULTIMATE_MODIFIER) or J.IsRetreating(bot) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1154") end; return false end
+	if J.GetHP(bot) <= 0.28 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1155") end; return false end
 
 	local target = J.GetProperTarget(bot)
 	if not IsValidEnemyHero(bot, target) then target = FindClosestVisibleEnemy(bot, 700) end
@@ -1160,23 +1161,25 @@ local function ConsiderUltimate(bot, ability, profile)
 		or SafeCall(false, function() return target:IsAttackImmune() end)
 		or GetUnitToUnitDistance(bot, target) > 700
 	then
-		return false
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1163") end; return false
 	end
 
 	local enemyCount = CountVisibleEnemies(bot, 1000)
 	local allyCount = #CachedGetNearbyHeroes(bot, 1000, false, BOT_MODE_NONE) + 1
-	if enemyCount > allyCount + 1 then return false end
+	if enemyCount > allyCount + 1 then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1168") end; return false end
 
 	if profile == BotProfile.DAMAGE then
-		return (J.IsGoingOnSomeone(bot) and J.WeAreStronger(bot, 1000))
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1171") end; return (J.IsGoingOnSomeone(bot) and J.WeAreStronger(bot, 1000))
 			or (enemyCount >= 2 and J.IsInTeamFight(bot, 1200))
 	end
-	return J.IsGoingOnSomeone(bot)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderUltimate", "ability_item_usage_tidehunter.lua:ConsiderUltimate:1174") end; return J.IsGoingOnSomeone(bot)
 		or J.IsInTeamFight(bot, 1200)
 		or (enemyCount > 0 and bot:WasRecentlyDamagedByAnyHero(2.0))
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	if not IsBotAwake() then return end
 	local bot = GetBot()
 	if bot:HasModifier(MIST_MODIFIER) or HasPendingAction(bot) then return end
@@ -1197,7 +1200,7 @@ function AbilityUsageThink()
 	end
 
 	if not bot:IsSilenced() then
-		local interruptTarget = ConsiderTossInterrupt(bot, toss)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderTossInterrupt") end; local interruptTarget = ConsiderTossInterrupt(bot, toss); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:AbilityUsageThink:interruptTarget", "ConsiderTossInterrupt") end
 		if interruptTarget ~= nil then
 			ClearPreferredEnemyToss(bot, HERO_TOSS_RETRY_DELAY)
 			CastToss(bot, toss, interruptTarget)
@@ -1221,7 +1224,7 @@ function AbilityUsageThink()
 
 	if TryUseActiveItems(bot, profile, mist) then return end
 	if bot:IsSilenced() then
-		ConsiderNeutralItems()
+		if ConsiderNeutralItems() then return end
 		return
 	end
 	if TryRetreatEnemyHeroToss(bot, toss) then return end
@@ -1232,7 +1235,7 @@ function AbilityUsageThink()
 	end
 	if TryPreferredEnemyHeroToss(bot, toss, profile) then return end
 
-	local tossTarget, tossDestination = ConsiderToss(bot, toss)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderToss") end; local tossTarget, tossDestination = ConsiderToss(bot, toss); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_tidehunter.lua:AbilityUsageThink:tossTarget", "ConsiderToss") end
 	if tossTarget ~= nil then
 		if tossDestination ~= nil then
 			UseTossDestination(bot, toss, tossDestination)
@@ -1242,5 +1245,7 @@ function AbilityUsageThink()
 		return
 	end
 
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end

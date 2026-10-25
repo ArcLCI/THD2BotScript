@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local RoamInitiation = require(GetScriptDirectory() .. "/THDFuncLib/modes/roam/roam_initiation")
@@ -33,61 +34,61 @@ function MyItemUsageThink()
 	if ( item_ghost~=nil and item_ghost:IsFullyCastable() )
 	then 
 		--print("stun item exist")
-		castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemGhost") end; castItemGhostDesire, castItemGhostTarget = ConsiderItemGhost(item_ghost); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemGhostDesire", "ConsiderItemGhost") end
 		if ( castItemGhostDesire > 0 ) 
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbilityOnEntity( item_ghost, castItemGhostTarget )
-			return
+			if not UseRescueItem(npcBot,item_ghost,castItemGhostTarget) then return end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_ghost, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:40", "Action_UseAbilityOnEntity", castItemGhostTarget, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemGhostDesire", nil) end) end
+			return true
 		end
 	end
 
 	if ( item_weijin~=nil and item_weijin:IsFullyCastable() )
 	then 
 		--print("stun item exist")
-		castItemWeijinDesire = ConsiderItemWeiJin(item_weijin)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemWeiJin") end; castItemWeijinDesire = ConsiderItemWeiJin(item_weijin); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemWeijinDesire", "ConsiderItemWeiJin") end
 		if ( castItemWeijinDesire > 0 ) 
 		then
 			--print("stun luanch")
-			npcBot:Action_UseAbility( item_weijin )
+			npcBot:Action_UseAbility( item_weijin ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_weijin, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:52", "Action_UseAbility", nil, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemWeijinDesire", nil) end) end
 			return
 		end
 	end
 	
 	if ( item_slow~=nil and item_slow:IsFullyCastable() )
 	then 
-		castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow( item_slow )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemSlow") end; castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow( item_slow ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemSlowDesire", "ConsiderItemSlow") end
 		if ( castItemSlowDesire > 0 ) 
 		then
-			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget)
+			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_slow, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:62", "Action_UseAbilityOnLocation", castItemSlowTarget, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemSlowDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_frock~=nil and item_frock:IsFullyCastable() )
 	then 
-		castItemDuQunDesire = ConsiderItemDuQun(item_frock)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemDuQun") end; castItemDuQunDesire = ConsiderItemDuQun(item_frock); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemDuQunDesire", "ConsiderItemDuQun") end
 		if ( castItemDuQunDesire > 0 ) 
 		then
-			npcBot:Action_UseAbility(item_frock)
+			npcBot:Action_UseAbility(item_frock); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_frock, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:71", "Action_UseAbility", nil, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemDuQunDesire", nil) end) end
 			return
 		end
 	end
 	if ( item_horse_green~=nil and item_horse_green:IsFullyCastable() )
 	then 
-		castItemHorseGreenDesire = ConsiderItemHorseGreen(item_horse_green)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseGreen") end; castItemHorseGreenDesire = ConsiderItemHorseGreen(item_horse_green); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemHorseGreenDesire", "ConsiderItemHorseGreen") end
 		if ( castItemHorseGreenDesire > 0 ) 
 		then
-			npcBot:Action_UseAbility( item_horse_green )
+			npcBot:Action_UseAbility( item_horse_green ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_green, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:80", "Action_UseAbility", nil, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemHorseGreenDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
 	then 
-		castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
 		if ( castItemHorseKingDesire > 0 ) 
 		then
-			npcBot:Action_UseAbility( item_horse_king )
+			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:90", "Action_UseAbility", nil, "ability_item_usage_earth_spirit.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
 			return
 		end
 	end
@@ -96,6 +97,8 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 	local npcBot = GetBot()
@@ -121,38 +124,40 @@ function AbilityUsageThink()
 			and CanCastMerlin01OnTarget(target)
 			and GetUnitToUnitDistance(npcBot, target) <= castRange
 		then
-			npcBot:Action_UseAbilityOnEntity(ability01, target)
+			npcBot:Action_UseAbilityOnEntity(ability01, target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:124", "Action_UseAbilityOnEntity", target, nil, nil) end) end
 			RoamInitiation.MarkIssued(npcBot, ability01:GetName(), target)
 			return
 		end
 		if RoamInitiation.ShouldHoldGenericAction(npcBot) then return end
 	end
 
-	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if MyItemUsageThink() then return end
+	if ConsiderNeutralItems() then return end
 
 	-- Consider using each ability
-	cast01Desire, cast01Target = ConsiderAbilityMerlin01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMerlin01") end; cast01Desire, cast01Target = ConsiderAbilityMerlin01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityMerlin01") end
 	if ( cast01Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnEntity( ability01 , cast01Target)
+		npcBot:Action_UseAbilityOnEntity( ability01 , cast01Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:138", "Action_UseAbilityOnEntity", cast01Target, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast02Desire, cast02Target = ConsiderAbilityMerlin02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMerlin02") end; cast02Desire, cast02Target = ConsiderAbilityMerlin02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityMerlin02") end
 	if ( cast02Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnEntity( ability02, cast02Target )
+		npcBot:Action_UseAbilityOnEntity( ability02, cast02Target ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:145", "Action_UseAbilityOnEntity", cast02Target, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-	cast04Desire, cast04Target = ConsiderAbilityMerlin04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityMerlin04") end; cast04Desire, cast04Target = ConsiderAbilityMerlin04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityMerlin04") end
 	if ( cast04Desire > 0 ) 
 	then
-		npcBot:Action_UseAbilityOnEntity( ability04, cast04Target )
+		npcBot:Action_UseAbilityOnEntity( ability04, cast04Target ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:152", "Action_UseAbilityOnEntity", cast04Target, "ability_item_usage_earth_spirit.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -177,7 +182,7 @@ function ConsiderAbilityMerlin01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE,nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin01", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin01:180") end; return BOT_ACTION_DESIRE_NONE,nil
 	end
 
 	-- Get some of its values
@@ -199,9 +204,9 @@ function ConsiderAbilityMerlin01()
 				end
 			end
 		end
-		return BOT_ACTION_DESIRE_MODERATE, mxTarget
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin01", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin01:202") end; return BOT_ACTION_DESIRE_MODERATE, mxTarget
 	end
-	return BOT_ACTION_DESIRE_NONE,nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin01", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin01:204") end; return BOT_ACTION_DESIRE_NONE,nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -213,7 +218,7 @@ function ConsiderAbilityMerlin02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE,nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin02", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin02:216") end; return BOT_ACTION_DESIRE_NONE,nil
 	end
 
 	-- Get some of its values
@@ -230,11 +235,11 @@ function ConsiderAbilityMerlin02()
 				IsUnderAttack( npcFriend )
 				)
 			) then
-			return BOT_ACTION_DESIRE_HIGH, npcFriend
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin02", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin02:233") end; return BOT_ACTION_DESIRE_HIGH, npcFriend
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin02", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin02:237") end; return BOT_ACTION_DESIRE_NONE, nil
 
 end
 
@@ -247,13 +252,15 @@ function ConsiderAbilityMerlin04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() ) 
 	then 
-		return BOT_ACTION_DESIRE_NONE,nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin04", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin04:250") end; return BOT_ACTION_DESIRE_NONE,nil
 	end
 
 	-- Get some of its values
 	local nCastRange = ability04:GetCastRange()
 	
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange+50, true, BOT_MODE_NONE )
+	-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+	if not IsRetreating(npcBot, 'ability_thdots_Merlin04') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end
 		local mxcap=0
 		local mxTarget=nil
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
@@ -269,7 +276,7 @@ function ConsiderAbilityMerlin04()
 		end
 		
 	if #tableNearbyEnemyHeroes > 2 then
-		return BOT_ACTION_DESIRE_MODERATE, mxTarget
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin04", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin04:272") end; return BOT_ACTION_DESIRE_MODERATE, mxTarget
 	end
 	
 	if #tableNearbyEnemyHeroes > 0 and (
@@ -278,10 +285,10 @@ function ConsiderAbilityMerlin04()
 				IsRetreating(npcBot, 'ability_thdots_Merlin04')
 			) 
 		) then
-		return BOT_ACTION_DESIRE_MODERATE, mxTarget
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin04", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin04:281") end; return BOT_ACTION_DESIRE_MODERATE, mxTarget
 	end
 	
 
-	return BOT_ACTION_DESIRE_NONE,nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMerlin04", "ability_item_usage_earth_spirit.lua:ConsiderAbilityMerlin04:285") end; return BOT_ACTION_DESIRE_NONE,nil
 end
 

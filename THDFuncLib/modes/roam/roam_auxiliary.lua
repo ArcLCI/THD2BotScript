@@ -7,12 +7,15 @@ local Timer = require(GetScriptDirectory()..'/thd2_timer')
 local FlandreUltimate = require(GetScriptDirectory()..'/THDFuncLib/heroes/flandre/flandre_ultimate')
 local SunnyUltimate = require(GetScriptDirectory()..'/THDFuncLib/heroes/sunny/sunny_ultimate')
 local YuukaCombo = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuuka/yuuka_combo')
+local Yuyuko = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuyuko/yuyuko_state')
 local NitoriPoke = require(GetScriptDirectory()..'/THDFuncLib/heroes/nitori/nitori_poke')
 local Consumables = require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
 local Tasks=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 
+-- 每个Bot持有独立闭包：英雄句柄、任务、拾取与技能缓存不能跨英雄共享。
+local function CreateAuxiliary(bot)
 local Auxiliary = {}
 local pendingTask,activeTask=nil,nil
 local pickupRetryAt=-90
@@ -36,11 +39,13 @@ local KUSANAGI_DISPLACEMENT_PROTECTED_ITEMS = {
 	item_jiduzhixinyan = true,
 }
 
-local bot = GetBot()
 local botName = bot:GetUnitName()
 local cAbility = nil
 local ConsiderHeroSpecificRoaming = {}
 local HeroSpecificProvider = {}
+
+ConsiderHeroSpecificRoaming['npc_dota_hero_necrolyte'] = function() return Yuyuko.GetDesire(bot) end
+HeroSpecificProvider['npc_dota_hero_necrolyte'] = 'yuyuko_entry'
 local cachedProvider = 'none'
 
 local droppedCheck = -90
@@ -223,6 +228,13 @@ ConsiderHeroSpecificRoaming['npc_dota_hero_spectre'] = function()
 end
 HeroSpecificProvider['npc_dota_hero_spectre'] = 'nitori_poke'
 
+local function OwnsTask(task)
+	if type(task)~='table' or task.auxiliaryOwner~=bot then return false end
+	-- 英雄专用任务还必须匹配英雄类型，不能仅凭相同任务名字获得保护。
+	return (task.source~=nil and task.source==HeroSpecificProvider[bot:GetUnitName()])
+		or task.source=='kusanagi_pickup' or task.source=='kusanagi_recovery' or task.source=='edible_swap'
+end
+
 local function ScanEdibleItem()
 	if DotaTime() < edibleCheck + 2.0 then return end
 	local item = nil
@@ -366,7 +378,7 @@ end
 function Auxiliary.GetDesire()
 	local score,source=EvaluateDesire()
 	if score~=nil and score>0 then
-		pendingTask={source=source,reason=source,score=score,at=DotaTime(),item=pickedItem,edible=edibleItem,slot=edibleItemSlot}
+		pendingTask={auxiliaryOwner=bot,source=source,reason=source,score=score,at=DotaTime(),item=pickedItem,edible=edibleItem,slot=edibleItemSlot}
 	else pendingTask=nil end
 	if pendingTask~=nil and source~=HeroSpecificProvider[bot:GetUnitName()] then
 		local checked=Auxiliary.Recheck(nil,ExecutionConfig.RoamEnabled())
@@ -382,7 +394,7 @@ function Auxiliary.Recheck(candidate,readOnly)
 	-- 旧路由会传入 bot（原接口忽略该参数）；仅接收带 source 的新任务快照。
 	if type(candidate)~='table' or candidate.source==nil then candidate=nil end
 	local task=candidate or pendingTask or activeTask
-	if task==nil or DotaTime()-task.at>2 then return 0,'none' end
+	if not OwnsTask(task) or DotaTime()-task.at>2 then return 0,'none' end
 	local source=task.source
 	local provider=ConsiderHeroSpecificRoaming[bot:GetUnitName()]
 	if provider~=nil and source==HeroSpecificProvider[bot:GetUnitName()] then
@@ -502,6 +514,8 @@ local function TryHandleDisplacedItem()
 end
 
 function Auxiliary.Think()
+	-- 必须先于消耗品、拾取和库存恢复；保护R时Think自身也不发替换动作。
+	if Yuyuko.IsHero(bot) and Yuyuko.GetDesire(bot)>0 then Yuyuko.Think(bot);return end
 	-- 华扇的施法和短库存换位窗口先于拾取/消耗品租约，防止覆盖已提交命令。
 	if J.IsKasenActionProtected(bot) or DotaTime() < (bot.THD_KasenInventoryUntil or -90) then return end
 	if activeTask~=nil and activeTask.source=='kusanagi_pickup' then pickedItem=activeTask.item end
@@ -592,13 +606,18 @@ end
 
 function Auxiliary.OnStart(snapshot)
 	-- 旧调用传入 bot；新契约传入已评分快照，不能提交其他 GetDesire 改写的 pending。
-	if type(snapshot)=='table' and snapshot.source~=nil then pendingTask=snapshot end
+	if type(snapshot)=='table' and snapshot.source~=nil then
+		if not OwnsTask(snapshot) then return false end
+		pendingTask=snapshot
+	end
+	if pendingTask and not OwnsTask(pendingTask) then return false end
 	activeTask=nil
 	if pendingTask~=nil then activeTask={};for k,v in pairs(pendingTask) do activeTask[k]=v end end
 	if activeTask~=nil then
 		pickedItem,edibleItem,edibleItemSlot=activeTask.item,activeTask.edible,activeTask.slot
 		activeTask.progressAt=DotaTime()
 	end
+	return activeTask~=nil
 end
 
 function Auxiliary.OnEnd()
@@ -610,7 +629,7 @@ end
 
 function Auxiliary.PrepareExecutable(score,source)
 	local task=pendingTask
-	if not task or score<=0 then return nil end
+	if not OwnsTask(task) or task.source~=source or score<=0 then return nil end
 	local snapshot={};for key,value in pairs(task) do snapshot[key]=value end
 	local item=snapshot.item and snapshot.item.item or snapshot.edible
 	local location=snapshot.item and snapshot.item.location or bot:GetLocation()
@@ -619,7 +638,7 @@ function Auxiliary.PrepareExecutable(score,source)
 		local dropped=FindDroppedItemByHandle(displacedItem)
 		if dropped then location=dropped.location end
 	end
-	return {executionVersion=2,key='auxiliary:'..tostring(source)..':'..tostring(item),provider='auxiliary',
+	return {auxiliaryOwner=bot,executionVersion=2,key='auxiliary:'..tostring(source)..':'..tostring(item),provider='auxiliary',
 		intent='provider',source=source,auxiliary=snapshot,location=location,reason=source,
 		preparedAt=DotaTime(),validUntil=DotaTime()+ExecutionConfig.CANDIDATE_TTL,
 		progressPolicy='provider_lifecycle',externalProgress=source~='kusanagi_pickup' and source~='kusanagi_recovery',stallSeconds=6}
@@ -634,6 +653,9 @@ function Auxiliary.PendingConfirmation()
 end
 
 function Auxiliary.ExecutePlan(plan)
+	-- 先验证任务归属，再读取保护；其他英雄的保护不能替当前Bot占用模式。
+	if not OwnsTask(plan) or not OwnsTask(plan.auxiliary)
+		or plan.source~=plan.auxiliary.source then return {status='INVALID',reason='auxiliary_owner_mismatch'} end
 	if Actions.Protected(bot) then return {status='PROTECTED',reason='protected_lifecycle'} end
 	local confirmation,why=Auxiliary.PendingConfirmation()
 	local score=Auxiliary.Recheck(plan.auxiliary)
@@ -650,3 +672,52 @@ function Auxiliary.ExecutePlan(plan)
 	return Tasks.ResultAfter(bot,plan,before,confirmation,why)
 end
 return Auxiliary
+end
+
+local M={}
+local function Current(unit)
+	local bot=GetBot()
+	-- 显式调用者必须是当前原生动作主体；拒绝旧脚本句柄，不替其他Bot执行。
+	if not bot or (unit and unit~=bot) then return nil end
+	if not bot.THD_RoamAuxiliaryR1 then bot.THD_RoamAuxiliaryR1=CreateAuxiliary(bot) end
+	return bot.THD_RoamAuxiliaryR1
+end
+function M.GetDesire(unit)
+	local api=Current(unit);if not api then return 0,'none' end
+	return api.GetDesire()
+end
+function M.Recheck(candidate,readOnly,unit)
+	-- 兼容旧路由Recheck(bot)；快照必须携带本模块生成的归属。
+	if candidate~=nil and not (type(candidate)=='table' and candidate.source~=nil) then
+		unit=candidate;candidate=nil
+	end
+	local api=Current(unit);if not api then return 0,'none' end
+	return api.Recheck(candidate,readOnly)
+end
+function M.Think(unit)
+	local api=Current(unit);if api then return api.Think() end
+end
+function M.NeedsHandoff(unit)
+	local api=Current(unit);return api and api.NeedsHandoff() or false
+end
+function M.OnStart(snapshot,unit)
+	if snapshot~=nil and not (type(snapshot)=='table' and snapshot.source~=nil) then
+		unit=snapshot;snapshot=nil
+	end
+	local api=Current(unit);return api and api.OnStart(snapshot) or false
+end
+function M.OnEnd(unit)
+	local api=Current(unit);if api then return api.OnEnd() end
+end
+function M.PrepareExecutable(score,source,unit)
+	local api=Current(unit);if api then return api.PrepareExecutable(score,source) end
+end
+function M.PendingConfirmation(unit)
+	local api=Current(unit);if api then return api.PendingConfirmation() end
+end
+function M.ExecutePlan(plan,unit)
+	local api=Current(unit)
+	if not api then return {status='INVALID',reason='auxiliary_actor_mismatch'} end
+	return api.ExecutePlan(plan)
+end
+return M

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local X = {}
 local Timer = require(GetScriptDirectory()..'/thd2_timer')
@@ -579,16 +580,16 @@ function ConfuseEnemyWithIllusions(bot, hMinionUnit)
 end
 
 function ConsiderRetreat(hMinionUnit, hTarget)
-    if hMinionUnit:IsIllusion() then return nil end
+    if hMinionUnit:IsIllusion() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderRetreat", "thd2_illusion.lua:ConsiderRetreat:582") end; return nil end
     if ((IsValidUnit(hTarget) and GetHP(hTarget) > 0.5 and hTarget:IsFacingLocation( hMinionUnit:GetLocation(), 20 ))
         or GetHP(hMinionUnit) < 0.25)
     and GetHP(hMinionUnit) < 0.3
     and hMinionUnit:GetHealth() < 300
      then
         MinionActionMoveToLocation(hMinionUnit, 'minion_retreat_fountain', GetTeamFountain(), 1.0, MINION_LOCATION_BUCKET)
-        return 1
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderRetreat", "thd2_illusion.lua:ConsiderRetreat:589") end; return 1
     end
-    return nil
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderRetreat", "thd2_illusion.lua:ConsiderRetreat:591") end; return nil
 end
 
 function IsTargetInShouldAimToAttackRange(hMinionUnit, target, nMaxRange)
@@ -600,17 +601,17 @@ end
 function ConsiderAttack(hMinionUnit)
 	if CantAttack(hMinionUnit)
     then
-        return BOT_ACTION_DESIRE_NONE, nil
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAttack", "thd2_illusion.lua:ConsiderAttack:603") end; return BOT_ACTION_DESIRE_NONE, nil
     end
 
 	local hTarget = GetAttackTarget(hMinionUnit)
 
 	if hTarget ~= nil and not IsNotAllowedToAttack(hTarget)
 	then
-		return BOT_ACTION_DESIRE_HIGH, hTarget
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAttack", "thd2_illusion.lua:ConsiderAttack:610") end; return BOT_ACTION_DESIRE_HIGH, hTarget
 	end
 
-	return BOT_ACTION_DESIRE_NONE, nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAttack", "thd2_illusion.lua:ConsiderAttack:613") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 function GetAttackTarget(hMinionUnit)
@@ -677,8 +678,8 @@ function ComputeAttackTarget(hMinionUnit)
 end
 
 function ConsiderMove(hMinionUnit)
-	if not IsValidUnit(hMinionUnit) then return BOT_MODE_DESIRE_NONE, nil end
-	if CanNotUseAction(hMinionUnit) or CantMove(hMinionUnit) then return BOT_MODE_DESIRE_NONE, nil end
+	if not IsValidUnit(hMinionUnit) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMove", "thd2_illusion.lua:ConsiderMove:680") end; return BOT_MODE_DESIRE_NONE, nil end
+	if CanNotUseAction(hMinionUnit) or CantMove(hMinionUnit) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMove", "thd2_illusion.lua:ConsiderMove:681") end; return BOT_MODE_DESIRE_NONE, nil end
 
     local bot = GetBot()
 
@@ -686,10 +687,10 @@ function ConsiderMove(hMinionUnit)
     or not bot:IsAlive()
     or bot:HasModifier('modifier_teleporting')
     then
-        return BOT_ACTION_DESIRE_HIGH, GetClosestTeamLane(hMinionUnit)
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMove", "thd2_illusion.lua:ConsiderMove:689") end; return BOT_ACTION_DESIRE_HIGH, GetClosestTeamLane(hMinionUnit)
     else
         local ownerOffset = GetStableMinionRandomLocation(hMinionUnit, 'minion_owner_formation', bot:GetLocation(), 420, 760, MINION_DEFAULT_FOLLOW_INTERVAL)
-        return BOT_ACTION_DESIRE_HIGH, ownerOffset
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderMove", "thd2_illusion.lua:ConsiderMove:692") end; return BOT_ACTION_DESIRE_HIGH, ownerOffset
     end
 end
 

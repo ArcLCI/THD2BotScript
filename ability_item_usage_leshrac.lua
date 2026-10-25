@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local heroName = string.gsub(GetBot():GetUnitName(),"npc_dota_hero_","")
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
@@ -48,20 +49,20 @@ function MyItemUsageThink()
 
     if ( item_fan~=nil and item_fan:IsFullyCastable() )
 	then
-		local castItemFanDesire, castItemFanTarget = ConsiderItemFan(item_fan)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemFan") end; local castItemFanDesire, castItemFanTarget = ConsiderItemFan(item_fan); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemFanDesire", "ConsiderItemFan") end
 		if ( castItemFanDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnLocation( item_fan, castItemFanTarget)
+			npcBot:Action_UseAbilityOnLocation( item_fan, castItemFanTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_fan, "ability_item_usage_leshrac.lua:MyItemUsageThink:54", "Action_UseAbilityOnLocation", castItemFanTarget, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemFanDesire", nil) end) end
 			return
 		end
 	end
 
     if ( item_slow~=nil and item_slow:IsFullyCastable() )
 	then
-		local castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow(item_slow)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemSlow") end; local castItemSlowDesire, castItemSlowTarget = ConsiderItemSlow(item_slow); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemSlowDesire", "ConsiderItemSlow") end
 		if ( castItemSlowDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget)
+			npcBot:Action_UseAbilityOnLocation( item_slow, castItemSlowTarget); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_slow, "ability_item_usage_leshrac.lua:MyItemUsageThink:64", "Action_UseAbilityOnLocation", castItemSlowTarget, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemSlowDesire", nil) end) end
 			return
 		end
 	end
@@ -69,30 +70,30 @@ function MyItemUsageThink()
 
     if ( item_qijizhixing~=nil and item_qijizhixing:IsFullyCastable() )
 	then
-		local castItemQiJjZhiXingDesire, castItemQiJjZhiXingTarget = ConsiderItemQiJiZhiXing(item_qijizhixing)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemQiJiZhiXing") end; local castItemQiJjZhiXingDesire, castItemQiJjZhiXingTarget = ConsiderItemQiJiZhiXing(item_qijizhixing); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemQiJjZhiXingDesire", "ConsiderItemQiJiZhiXing") end
 		if ( castItemQiJjZhiXingDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_qijizhixing, castItemQiJjZhiXingTarget )
-			return
+			if not UseRescueItem(npcBot,item_qijizhixing,castItemQiJjZhiXingTarget) then return end; if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_qijizhixing, "ability_item_usage_leshrac.lua:MyItemUsageThink:75", "Action_UseAbilityOnEntity", castItemQiJjZhiXingTarget, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemQiJjZhiXingDesire", nil) end) end
+			return true
 		end
 	end
 
     if ( item_horse_red~=nil and item_horse_red:IsFullyCastable() )
 	then
-		local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseRed") end; local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemHorseRedDesire", "ConsiderItemHorseRed") end
 		if ( castItemHorseRedDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_red )
+			npcBot:Action_UseAbility( item_horse_red ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_red, "ability_item_usage_leshrac.lua:MyItemUsageThink:85", "Action_UseAbility", nil, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemHorseRedDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
 	then
-		local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
 		if ( castItemHorseKingDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_king )
+			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_leshrac.lua:MyItemUsageThink:95", "Action_UseAbility", nil, "ability_item_usage_leshrac.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
 			return
 		end
 	end
@@ -100,6 +101,8 @@ function MyItemUsageThink()
 end
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
     -- 莉莉白随机模式
     if not lilyInitRoll then
         lilyInitRoll = true
@@ -113,8 +116,8 @@ function AbilityUsageThink()
 
     lilyStatus = npcBot:HasModifier("modifier_lily_black")
 
-	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if MyItemUsageThink() then return end
+	if ConsiderNeutralItems() then return end
 
 
     if ( npcBot:IsSilenced() or npcBot:IsUsingAbility() ) then return end
@@ -125,35 +128,37 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_lily04" )
 	abilityEx = npcBot:GetAbilityByName( "ability_thdots_lily05" )
 
-    cast01Desire, cast01Target = ConsiderAbilityLily01()
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityLily01") end; cast01Desire, cast01Target = ConsiderAbilityLily01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityLily01") end
 	if cast01Desire > 0 then
-		npcBot:Action_UseAbilityOnEntity(ability01, cast01Target)
+		npcBot:Action_UseAbilityOnEntity(ability01, cast01Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_leshrac.lua:AbilityUsageThink:130", "Action_UseAbilityOnEntity", cast01Target, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-    cast02Desire, cast02Target = ConsiderAbilityLily02()
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityLily02") end; cast02Desire, cast02Target = ConsiderAbilityLily02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityLily02") end
 	if cast02Desire > 0 then
-		npcBot:Action_UseAbilityOnEntity(ability02, cast02Target)
+		npcBot:Action_UseAbilityOnEntity(ability02, cast02Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_leshrac.lua:AbilityUsageThink:136", "Action_UseAbilityOnEntity", cast02Target, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
-    cast03Desire, cast03Location = ConsiderAbilityLily03()
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityLily03") end; cast03Desire, cast03Location = ConsiderAbilityLily03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityLily03") end
 	if cast03Desire > 0 then
-		npcBot:Action_UseAbilityOnLocation(ability03, cast03Location)
+		npcBot:Action_UseAbilityOnLocation(ability03, cast03Location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_leshrac.lua:AbilityUsageThink:142", "Action_UseAbilityOnLocation", cast03Location, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast03Desire", nil) end) end
 		return
 	end
 
-    cast04Desire, cast04Location = ConsiderAbilityLily04()
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityLily04") end; cast04Desire, cast04Location = ConsiderAbilityLily04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityLily04") end
 	if cast04Desire > 0 then
-		npcBot:Action_UseAbilityOnLocation(ability04, cast04Location)
+		npcBot:Action_UseAbilityOnLocation(ability04, cast04Location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_leshrac.lua:AbilityUsageThink:148", "Action_UseAbilityOnLocation", cast04Location, "ability_item_usage_leshrac.lua:AbilityUsageThink:cast04Desire", nil) end) end
 		return
 	end
 
-    castExDesire = ConsiderAbilityLilyEx()
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityLilyEx") end; castExDesire = ConsiderAbilityLilyEx(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_leshrac.lua:AbilityUsageThink:castExDesire", "ConsiderAbilityLilyEx") end
 	if castExDesire > 0 then
-		npcBot:Action_UseAbility(abilityEx)
+		npcBot:Action_UseAbility(abilityEx); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, abilityEx, "ability_item_usage_leshrac.lua:AbilityUsageThink:154", "Action_UseAbility", nil, "ability_item_usage_leshrac.lua:AbilityUsageThink:castExDesire", nil) end) end
 		return
 	end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -170,17 +175,17 @@ end
 
 function ConsiderAbilityLilyEx()
     if (not abilityEx:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLilyEx", "ability_item_usage_leshrac.lua:ConsiderAbilityLilyEx:173") end; return BOT_ACTION_DESIRE_NONE
 	end
 
     if lilyMode == lilyModeEnum.WHITE and lilyStatus then
-        return BOT_ACTION_DESIRE_HIGH
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLilyEx", "ability_item_usage_leshrac.lua:ConsiderAbilityLilyEx:177") end; return BOT_ACTION_DESIRE_HIGH
     elseif lilyMode == lilyModeEnum.BLACK and not lilyStatus then
-        return BOT_ACTION_DESIRE_HIGH
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLilyEx", "ability_item_usage_leshrac.lua:ConsiderAbilityLilyEx:179") end; return BOT_ACTION_DESIRE_HIGH
     elseif lilyMode == lilyModeEnum.GREY1 or lilyMode == lilyModeEnum.GREY2 then
-        return BOT_ACTION_DESIRE_HIGH
+        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLilyEx", "ability_item_usage_leshrac.lua:ConsiderAbilityLilyEx:181") end; return BOT_ACTION_DESIRE_HIGH
     end
-    return BOT_ACTION_DESIRE_NONE
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLilyEx", "ability_item_usage_leshrac.lua:ConsiderAbilityLilyEx:183") end; return BOT_ACTION_DESIRE_NONE
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -190,7 +195,7 @@ function ConsiderAbilityLily01()
     local nCastRange = ability01:GetCastRange()
 
     if (not ability01:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily01", "ability_item_usage_leshrac.lua:ConsiderAbilityLily01:193") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
     if lilyStatus and GetHP(npcBot) > 0.35 then
@@ -205,7 +210,7 @@ function ConsiderAbilityLily01()
                     lowestHPTarget = npcEnemy
 			    end
             end
-            return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
+            if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily01", "ability_item_usage_leshrac.lua:ConsiderAbilityLily01:208") end; return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
         end
     elseif not lilyStatus then
         local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 200, false, BOT_MODE_NONE )
@@ -220,12 +225,12 @@ function ConsiderAbilityLily01()
                 end
 		    end
             if GetHP(lowestHPTarget) < 0.8 then
-                return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
+                if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily01", "ability_item_usage_leshrac.lua:ConsiderAbilityLily01:223") end; return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
             end
 	    end
     end
 
-    return BOT_ACTION_DESIRE_NONE, nil
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily01", "ability_item_usage_leshrac.lua:ConsiderAbilityLily01:228") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -235,7 +240,7 @@ function ConsiderAbilityLily02()
     local nCastRange = ability02:GetCastRange()
 
     if (not ability02:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE, nil
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily02", "ability_item_usage_leshrac.lua:ConsiderAbilityLily02:238") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 
     if lilyStatus and GetHP(npcBot) > 0.2 then
@@ -267,7 +272,7 @@ function ConsiderAbilityLily02()
                 end
             end
             if highestHPTarget ~= nil and CanCastLily02OnTarget(highestHPTarget) then
-                return BOT_ACTION_DESIRE_HIGH, highestHPTarget
+                if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily02", "ability_item_usage_leshrac.lua:ConsiderAbilityLily02:270") end; return BOT_ACTION_DESIRE_HIGH, highestHPTarget
             end
         end
     elseif not lilyStatus then
@@ -292,12 +297,12 @@ function ConsiderAbilityLily02()
             end
             local lowestHealth, lowestMaxHealth = GetVisibleHealth(lowestHPTarget)
             if lowestHealth ~= nil and lowestHealth / lowestMaxHealth < 0.3 then
-                return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
+                if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily02", "ability_item_usage_leshrac.lua:ConsiderAbilityLily02:295") end; return BOT_ACTION_DESIRE_HIGH, lowestHPTarget
             end
         end
     end
 
-    return BOT_ACTION_DESIRE_NONE, nil
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily02", "ability_item_usage_leshrac.lua:ConsiderAbilityLily02:300") end; return BOT_ACTION_DESIRE_NONE, nil
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -310,13 +315,14 @@ function ConsiderAbilityLily03()
     local nFriendlyHeroesRetreatingCount = 0
 
     if (not ability03:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily03", "ability_item_usage_leshrac.lua:ConsiderAbilityLily03:313") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
     if lilyStatus and GetHP(npcBot) > 0.3 then
-        local locationAoE = CachedFindAoELocation( npcBot, 1, true, true, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
+        -- 英雄进攻选点排除可疑幻象，返回人数按最终生效范围复核。
+        local locationAoE = FindEnemyHeroAoELocation( npcBot, 1, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
         if ( locationAoE ~= nil and locationAoE.count > 0 ) then
-		    return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily03", "ability_item_usage_leshrac.lua:ConsiderAbilityLily03:319") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	    end
     elseif not lilyStatus then
         local locationAoE = CachedFindAoELocation( npcBot, 2, false, true, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
@@ -336,12 +342,12 @@ function ConsiderAbilityLily03()
         end
         if nFriendlyHeroesAttackingCount > 1 or nFriendlyHeroesRetreatingCount > 1 then
             if ( locationAoE ~= nil and locationAoE.count > 1 ) then
-		        return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily03", "ability_item_usage_leshrac.lua:ConsiderAbilityLily03:339") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	        end
         end
     end
 
-    return BOT_ACTION_DESIRE_NONE, 0
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily03", "ability_item_usage_leshrac.lua:ConsiderAbilityLily03:344") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -354,13 +360,13 @@ function ConsiderAbilityLily04()
     local nFriendlyHeroesRetreatingCount = 0
 
     if (not ability04:IsFullyCastable()) then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily04", "ability_item_usage_leshrac.lua:ConsiderAbilityLily04:357") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
     if lilyStatus and GetHP(npcBot) > 0.4 then
-        local locationAoE = CachedFindAoELocation( npcBot, 3, true, true, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
+        local locationAoE = FindEnemyHeroAoELocation( npcBot, 3, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
         if ( locationAoE ~= nil and locationAoE.count > 2 ) then
-		    return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily04", "ability_item_usage_leshrac.lua:ConsiderAbilityLily04:363") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	    end
     elseif not lilyStatus then
         local locationAoE = CachedFindAoELocation( npcBot, 4, false, true, npcBot:GetLocation(), nCastRange, nRadius, 0, 0)
@@ -380,10 +386,10 @@ function ConsiderAbilityLily04()
         end
         if nFriendlyHeroesAttackingCount > 2 then
             if ( locationAoE ~= nil and locationAoE.count > 3 ) then
-		        return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+		        if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily04", "ability_item_usage_leshrac.lua:ConsiderAbilityLily04:383") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
 	        end
         end
     end
 
-    return BOT_ACTION_DESIRE_NONE, 0
+    if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityLily04", "ability_item_usage_leshrac.lua:ConsiderAbilityLily04:388") end; return BOT_ACTION_DESIRE_NONE, 0
 end

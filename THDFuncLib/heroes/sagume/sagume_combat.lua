@@ -1,9 +1,11 @@
 local U = require(GetScriptDirectory()..'/THDFuncLib/heroes/sagume/sagume_util')
+local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
 local C = require(GetScriptDirectory()..'/THDFuncLib/heroes/sagume/sagume_config')
 local M = require(GetScriptDirectory()..'/THDFuncLib/heroes/sagume/sagume_model')
 local Pool = require(GetScriptDirectory()..'/THDFuncLib/heroes/sagume/sagume_ultimate_pool')
 local Tower = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/tower_safety')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local ItemCounterplay = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay')
 local S = {}
 
 local function Towards(origin,goal,distance)
@@ -150,7 +152,10 @@ function S.Actions(bot,ctx)
 		if damage then
 			local interrupt=target:IsChanneling()
 			local silence=U.Special(q,'stuntime',1.2)+M.Talent(bot,'special_bonus_unique_sagume_3')
-			local utility=not target:IsSilenced() and (interrupt and 250 or ctx.retreat and 120 or 30*silence) or 0
+			-- 接控建议只影响沉默收益；伤害、连段模型和动作入口仍由探女自身决策。
+			local advice=Control.Evaluate(target,{dimension='casting',impactDelay=U.CastPoint(q),
+				purpose=interrupt and 'interrupt' or ctx.retreat and 'emergency' or nil})
+			local utility=advice.decision=='ALLOW' and (interrupt and 250 or ctx.retreat and 120 or 30*silence) or 0
 			Add(actions,bot,q,C.Q,damage,utility,target,nil,0,interrupt and 'interrupt' or 'q_value')
 		end
 	end
@@ -253,7 +258,8 @@ local function RefreshPenalty(bot,ctx)
 		penalty=penalty+100
 	end
 	-- 未建模装备不能产生虚构刷新收益；危险时不封锁任何未建模就绪主动装备。
-	for slot=0,20 do
+	-- 按API2019约定只扫描0-16槽，不扩大刷新物品的观察范围。
+	for slot=0,16 do
 		local item=U.Safe(nil,function() return bot:GetItemInSlot(slot) end)
 		if item then
 			local cd=U.Cooldown(item)
@@ -286,6 +292,31 @@ local function SelfRefresh(bot,ctx,actions)
 		priority=60+(U.Profile(bot)=='damage' and 10 or 0),gain=result.gain}
 end
 
+-- 刷新评估与已承诺连段先消费原候选；这里只替换普通出手的装备目标。
+local function ApplyItemCounterplay(bot,ctx,actions)
+	if U.State(bot).combo then return end
+	for index=#actions,1,-1 do
+		if actions[index].id=='item_morenjingjuan' then table.remove(actions,index) end
+	end
+	for _,name in ipairs({'item_morenjingjuan','item_tingshiyice'}) do
+		local item=U.Item(bot,name)
+		if U.Castable(item) then
+			local desire,target,reason,score=ItemCounterplay.Select(bot,item,ctx.enemies,ctx.allies,{
+				preferredTarget=ctx.target,offensive=J.IsGoingOnSomeone(bot),retreat=ctx.retreat,
+			})
+			if desire>0 and U.EntityAllowed(bot,target,item) then
+				local utility=math.min(220,score)
+				if name=='item_morenjingjuan' then
+					local delta=math.max(0,bot:GetMaxMana()-target:GetMaxMana())
+					local attack=M.Attacks(bot,target,2,0,bot:GetMana()) or 0
+					utility=(ctx.retreat and 180 or 60)+math.min(250,attack*delta*0.003/2)+math.min(100,score)
+				end
+				Add(actions,bot,item,name,0,utility,target,nil,0,reason)
+			end
+		end
+	end
+end
+
 local function ManageOrb(bot,ctx)
 	local e=U.Ability(bot,C.E)
 	if U.Level(e)==0 or bot:IsSilenced() then return false end
@@ -302,6 +333,10 @@ local function ManageOrb(bot,ctx)
 			or bot:GetActiveMode()==BOT_MODE_PUSH_TOWER_MID or bot:GetActiveMode()==BOT_MODE_PUSH_TOWER_BOT
 			or target:GetHealth()<(M.PerAttack(bot,target,true) or 0))
 	end
+	-- 清兵模式顺手清幻象、守线和受击撤退仍保留法球；普通进攻不因假目标额外耗蓝。
+	local clearOrDefend = bot:GetActiveMode()==BOT_MODE_FARM or J.IsDefending(bot)
+		or (J.IsRetreating(bot) and U.Valid(target) and target:IsHero() and bot:WasRecentlyDamagedByHero(target,2))
+	worthwhile = worthwhile and (not U.IsSuspectedIllusion(target) or clearOrDefend)
 	local cycleCost=M.OrbCycleCost(bot,target)
 	local desired=worthwhile and bot:GetMana()>=reserve+cycleCost*(on and 1 or 3)
 	if desired~=on then
@@ -460,6 +495,7 @@ function S.Think(bot)
 	if selfR and (not selected or selfR.priority>selected.priority) then selected=selfR end
 	if selected and U.Issue(bot,selected) then return end
 	-- 普通 Q 的法球机会成本不能被连段入口绕过；当前可用道具按实际作用排序。
+	ApplyItemCounterplay(bot,ctx,actions)
 	table.sort(actions,function(a,b) return a.utility+a.damage>b.utility+b.damage end)
 	for _,a in ipairs(actions) do
 		if a.cooldown<=0 and a.wait<=0.1 and U.Castable(a.ability)
@@ -476,10 +512,11 @@ function S.Think(bot)
 	if TryMaintenance(bot,ctx) then return end
 	local neutral=bot:GetItemInSlot(16)
 	if not U.Busy(bot) and U.Castable(neutral) then
-		ConsiderNeutralItems()
-		-- 共享 neutral helper 不返回是否下单，保守预留本轮间隔给它完成动作。
-		bot.THD_SagumeActionUntil=U.Now()+0.10
+		-- 公共入口明确返回发单/生命周期状态，空候选不再无条件占用本轮。
+		if ConsiderNeutralItems() then return end
 	end
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 return S

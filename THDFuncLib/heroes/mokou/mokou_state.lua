@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 local Geometry = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/avoidance_geometry')
@@ -675,9 +676,9 @@ function M.Think(bot)
 		or name == 'item_yuetufensuijvren' and Special(ability, 'default_buff_duration', 5) or 0.1)
 	bot:Action_ClearActions(false)
 	Actions.Forget(bot)
-	if state.location ~= nil then bot:Action_UseAbilityOnLocation(ability, state.location)
-	elseif name == 'item_yuetufensuijvren' then bot:Action_UseAbilityOnEntity(ability, state.target)
-	else bot:Action_UseAbility(ability) end
+	if state.location ~= nil then bot:Action_UseAbilityOnLocation(ability, state.location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/heroes/mokou/mokou_state.lua:M.Think:678", "Action_UseAbilityOnLocation", state.location, nil, (state and state.reason)) end) end
+	elseif name == 'item_yuetufensuijvren' then bot:Action_UseAbilityOnEntity(ability, state.target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/heroes/mokou/mokou_state.lua:M.Think:679", "Action_UseAbilityOnEntity", state.target, nil, (state and state.reason)) end) end
+	else bot:Action_UseAbility(ability); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, ability, "THDFuncLib/heroes/mokou/mokou_state.lua:M.Think:680", "Action_UseAbility", nil, nil, (state and state.reason)) end) end end
 	Actions.NoteIssued(bot, 'ability', state.target, state.location)
 	Log(bot, state, 'issued')
 	return true

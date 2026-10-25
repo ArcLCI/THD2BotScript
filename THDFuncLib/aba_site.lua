@@ -313,6 +313,10 @@ ____exports.GetAggressiveSpot = function()
     return GetTeam() == Team.Radiant and AggressiveRadiant or AggressiveDire
 end
 ____exports.GetItemWard = function(bot)
+    -- 先验证句柄；非同队单位必须当前可见，才能读取装备槽。
+    if bot == nil or bot:IsNull() or (bot:GetTeam() ~= GetTeam() and not bot:CanBeSeen()) then
+        return nil
+    end
     do
         local i = 0
         while i < 9 do
@@ -618,6 +622,10 @@ ____exports.IsModeSuitableToFarm = function(bot)
     return false
 end
 ____exports.IsTimeToFarm = function(bot)
+    -- 导出入口也先核对同队，不能让外部传入的敌方句柄触发净资产查询。
+    if bot == nil or bot:IsNull() or bot:GetTeam() ~= GetTeam() then
+        return false
+    end
     if DotaTime() < 5 * 60 or DotaTime() > 90 * 60 then
         return false
     end

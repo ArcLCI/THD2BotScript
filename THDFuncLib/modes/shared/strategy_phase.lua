@@ -14,11 +14,20 @@ local function State(team)
 	teams[team]=teams[team] or {own={},enemy={},candidate={},nextOwn=-90,nextEvaluation=-90,logAt=-90}
 	return teams[team]
 end
+-- 仅在Visible通过后读取0-8主栏/背包；双方同口径估价，不推算现金、仓库或完整净资产。
+local function VisibleEquipmentValue(u)
+	local value=0
+	for slot=0,8 do
+		local item=u:GetItemInSlot(slot)
+		if item~=nil then value=value+GetItemCost(item:GetName()) end
+	end
+	return value
+end
 local function Observe(map,u,now)
 	if not Visible(u) or u:GetPlayerID()<0 then return end
 	local id=u:GetPlayerID();local old=map[id]
 	if old and now-old.at<Config.SAMPLE_INTERVAL then return end
-	map[id]={at=now,worth=u:GetNetWorth(),level=u:GetLevel(),power=Power.Estimate(u)}
+	map[id]={at=now,equipmentValue=VisibleEquipmentValue(u),level=u:GetLevel(),power=Power.Estimate(u)}
 end
 function S.ObserveStrategy(bot,enemies)
 	if not Config.STRATEGY_SHADOW_ENABLED then return end
@@ -31,14 +40,14 @@ function S.ObserveStrategy(bot,enemies)
 		if Visible(enemy) and enemy:GetTeam()~=team then Observe(state.enemy,enemy,now) end
 	end
 end
--- 各字段独立统计有效样本；API的-1不是经济观测，也不能增加经济置信度。
+-- 各字段独立统计有效样本；无效数值和过期观察不能增加装备经济置信度。
 local function Average(map,count,now)
-	local result={worth=0,level=0,power=0,weight=0,observed=0,maxAge=0,fieldConfidence={}}
-	local totals={worth=0,level=0,power=0}
+	local result={equipmentValue=0,level=0,power=0,weight=0,observed=0,maxAge=0,fieldConfidence={}}
+	local totals={equipmentValue=0,level=0,power=0}
 	for _,v in pairs(map) do
 		local weight=Clamp(1-(now-v.at)/Config.OBSERVATION_AGE,0,1)
 		if weight>0 then result.observed=result.observed+1;result.maxAge=math.max(result.maxAge,now-v.at) end
-		for _,field in ipairs({'worth','level','power'}) do
+		for _,field in ipairs({'equipmentValue','level','power'}) do
 			local value=v[field]
 			if type(value)=='number' and value==value and value>=0 and value<math.huge then
 				result[field]=result[field]+value*weight;totals[field]=totals[field]+weight
@@ -47,7 +56,7 @@ local function Average(map,count,now)
 		result.weight=result.weight+weight
 	end
 	result.confidence=math.min(1,result.weight/math.max(1,count))
-	for _,field in ipairs({'worth','level','power'}) do
+	for _,field in ipairs({'equipmentValue','level','power'}) do
 		result.fieldConfidence[field]=math.min(1,totals[field]/math.max(1,count))
 		result[field]=totals[field]>0 and result[field]/totals[field] or nil
 	end
@@ -63,11 +72,11 @@ function S.EvaluatePreferences(snapshot)
 		weights=Blend(Config.EARLY,Config.MID,Clamp((now-Config.PHASE_EARLY+half)/(2*half),0,1));phase='early_to_mid'
 	else weights=Blend(Config.MID,Config.LATE,Clamp((now-Config.PHASE_LATE+half)/(2*half),0,1));phase='mid_to_late' end
 	local a,b=snapshot.own,snapshot.enemy;local confidence=math.min(a.confidence,b.confidence)
-	local economicConfidence=math.min(a.fieldConfidence.worth,b.fieldConfidence.worth)
+	local economicConfidence=math.min(a.fieldConfidence.equipmentValue,b.fieldConfidence.equipmentValue)
 	local levelConfidence=math.min(a.fieldConfidence.level,b.fieldConfidence.level)
 	local powerConfidence=math.min(a.fieldConfidence.power,b.fieldConfidence.power)
-	local economicReliable=economicConfidence>=Config.MIN_CONFIDENCE and a.worth~=nil and b.worth~=nil and b.worth>0
-	local economy=economicReliable and Clamp((a.worth/b.worth-1)/0.25,-1,1)*economicConfidence or 0
+	local economicReliable=economicConfidence>=Config.MIN_CONFIDENCE and a.equipmentValue~=nil and b.equipmentValue~=nil and b.equipmentValue>0
+	local economy=economicReliable and Clamp((a.equipmentValue/b.equipmentValue-1)/0.25,-1,1)*economicConfidence or 0
 	local level=a.level and b.level and Clamp((a.level-b.level)/3,-1,1)*levelConfidence or 0
 	local power=a.power and b.power and b.power>0 and Clamp((a.power/b.power-1)/0.5,-1,1)*powerConfidence or 0
 	local advantage=0.45*economy+0.20*level+0.35*power
@@ -129,11 +138,11 @@ function S.NoteCandidate(bot,kind,score,task,source)
 		end
 		return best and string.format('%.3f',best) or 'unknown'
 	end
-	print(string.format('[BOT][StrategyShadow] run=%s time=%.2f team=%s phase=%s advantage=%.3f confidence=%.3f economy_reliable=%s label=%s lane_weight=%.3f push_weight=%.3f gank_weight=%.3f lane_value=%s push_value=%s gank_value=%s own_observed=%d enemy_observed=%d enemy_max_age=%.1f own_worth=%s enemy_worth=%s economy_confidence=%.3f level_confidence=%.3f power_confidence=%.3f policy_enabled=false',
+	print(string.format('[BOT][StrategyShadow] run=%s time=%.2f team=%s phase=%s advantage=%.3f confidence=%.3f economy_reliable=%s label=%s lane_weight=%.3f push_weight=%.3f gank_weight=%.3f lane_value=%s push_value=%s gank_value=%s own_observed=%d enemy_observed=%d enemy_max_age=%.1f economy_basis=visible_equipment own_equipment_value=%s enemy_equipment_value=%s economy_confidence=%.3f level_confidence=%.3f power_confidence=%.3f policy_enabled=false',
 		Config.RUN_ID,now,bot:GetTeam(),context.phase,context.advantage,context.confidence,tostring(context.economyReliable),state.tag or 'unconfirmed',
 		context.weights.lane,context.weights.push,context.weights.gank,Value('lane'),Value('push'),Value('gank'),
 		state.ownSummary.observed,state.enemySummary.observed,state.enemySummary.maxAge,
-		tostring(state.ownSummary.worth or 'unknown'),tostring(state.enemySummary.worth or 'unknown'),
+		tostring(state.ownSummary.equipmentValue or 'unknown'),tostring(state.enemySummary.equipmentValue or 'unknown'),
 		context.economicConfidence,context.levelConfidence,context.powerConfidence))
 end
 function S.NoteGankOutcome(bot,missionID)

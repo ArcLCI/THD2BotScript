@@ -1,0 +1,11 @@
+-- Wasteland群内打法特调；关闭总开关后仍保留通用Bot策略。
+local C = {
+	ENABLED = true,
+	OPENING_LOWER_RIVER_DEFENSE = true, -- 防范开局多人直奔下河道提前埋伏。
+}
+
+function C.UseOpeningLowerRiverDefense()
+	return C.ENABLED and C.OPENING_LOWER_RIVER_DEFENSE
+end
+
+return C

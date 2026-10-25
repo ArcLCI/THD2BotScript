@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 -- 团战准备事务：整段持有动作权，每次回调确认上一项并推进；不排可被覆盖的长队列。
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
 local SkillMovement = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/skill_avoidance')
@@ -273,7 +274,7 @@ function B.Update(bot)
 			state.pending = step
 			state.phase = 'confirm'
 			state.lastIssueAt = now
-			bot:Action_UseAbility(step.handle)
+			bot:Action_UseAbility(step.handle); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, step.handle, "THDFuncLib/heroes/tei/tei_burst.lua:B.Update:276", "Action_UseAbility", nil, nil, nil) end) end
 			Actions.NoteIssued(bot, 'tei_burst_cast')
 			Log(bot, state, 'issued', 'next_step', step)
 			return true

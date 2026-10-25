@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 
@@ -20,10 +21,10 @@ function MyItemUsageThink()
 	--红魔火箭判定
 	if ( item_rocket~=nil and item_rocket:IsFullyCastable() )
 	then
-		castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_rocket )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStun") end; castItemStunDesire, castItemStunTarget = ConsiderItemStun( item_rocket ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_clinkz.lua:MyItemUsageThink:castItemStunDesire", "ConsiderItemStun") end
 		if ( castItemStunDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_rocket, castItemStunTarget )
+			npcBot:Action_UseAbilityOnEntity( item_rocket, castItemStunTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_rocket, "ability_item_usage_clinkz.lua:MyItemUsageThink:26", "Action_UseAbilityOnEntity", castItemStunTarget, "ability_item_usage_clinkz.lua:MyItemUsageThink:castItemStunDesire", nil) end) end
 			return
 		end
 	end
@@ -31,10 +32,10 @@ function MyItemUsageThink()
 	--油库里杖判定
 	if ( item_yukkuri_stick~=nil and item_yukkuri_stick:IsFullyCastable() )
 	then
-		castItemYukkuriStickDesire, castItemYukkuriStickTarget = ConsiderItemYukkuriStick( item_yukkuri_stick )
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemYukkuriStick") end; castItemYukkuriStickDesire, castItemYukkuriStickTarget = ConsiderItemYukkuriStick( item_yukkuri_stick ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_clinkz.lua:MyItemUsageThink:castItemYukkuriStickDesire", "ConsiderItemYukkuriStick") end
 		if ( castItemYukkuriStickDesire > 0 )
 		then
-			npcBot:Action_UseAbilityOnEntity( item_yukkuri_stick, castItemYukkuriStickTarget )
+			npcBot:Action_UseAbilityOnEntity( item_yukkuri_stick, castItemYukkuriStickTarget ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_yukkuri_stick, "ability_item_usage_clinkz.lua:MyItemUsageThink:37", "Action_UseAbilityOnEntity", castItemYukkuriStickTarget, "ability_item_usage_clinkz.lua:MyItemUsageThink:castItemYukkuriStickDesire", nil) end) end
 			return
 		end
 	end
@@ -48,11 +49,13 @@ cast03Desire = 0
 cast04Desire = 0
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 
 	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 
 	
 	local npcBot = GetBot()
@@ -66,21 +69,23 @@ function AbilityUsageThink()
 	--ability04 = npcBot:GetAbilityByName( "ability_thdots_wriggle04" )
 
 	-- Consider using each ability
-	cast01Desire = ConsiderAbilityWriggle01()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityWriggle01") end; cast01Desire = ConsiderAbilityWriggle01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_clinkz.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilityWriggle01") end
 
 	if ( cast01Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability01 )
+		npcBot:Action_UseAbility( ability01 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_clinkz.lua:AbilityUsageThink:73", "Action_UseAbility", nil, "ability_item_usage_clinkz.lua:AbilityUsageThink:cast01Desire", nil) end) end
 		return
 	end
 
-	cast02Desire = ConsiderAbilityWriggle02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityWriggle02") end; cast02Desire = ConsiderAbilityWriggle02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_clinkz.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityWriggle02") end
 	if ( cast02Desire > 0 )
 	then
-		npcBot:Action_UseAbility( ability02 )
+		npcBot:Action_UseAbility( ability02 ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_clinkz.lua:AbilityUsageThink:80", "Action_UseAbility", nil, "ability_item_usage_clinkz.lua:AbilityUsageThink:cast02Desire", nil) end) end
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -96,7 +101,7 @@ function ConsiderAbilityWriggle01()
 	-- Make sure it's castable
 	if ( not ability01:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityWriggle01", "ability_item_usage_clinkz.lua:ConsiderAbilityWriggle01:99") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 800 , true, BOT_MODE_NONE )
@@ -104,12 +109,12 @@ function ConsiderAbilityWriggle01()
 	do
 		if ( npcEnemy ~= nil )
 		then
-			return BOT_ACTION_DESIRE_NONE
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityWriggle01", "ability_item_usage_clinkz.lua:ConsiderAbilityWriggle01:107") end; return BOT_ACTION_DESIRE_NONE
 		end
 
 	end
 
-	return BOT_ACTION_DESIRE_HIGH
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityWriggle01", "ability_item_usage_clinkz.lua:ConsiderAbilityWriggle01:112") end; return BOT_ACTION_DESIRE_HIGH
 
 end
 
@@ -119,5 +124,5 @@ function ConsiderAbilityWriggle02()
 	-- Wriggle uses native death_prophet_exorcism here. In THI it can spawn
 	-- dota_death_prophet_exorcism_spirit entities outside map bounds, so bots
 	-- should not cast it until the ability is replaced with a safe custom implementation.
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityWriggle02", "ability_item_usage_clinkz.lua:ConsiderAbilityWriggle02:122") end; return BOT_ACTION_DESIRE_NONE
 end

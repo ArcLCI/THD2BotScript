@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 -- 疗伤莲花系列：名称/恢复值来自7.38原生KV，实际决策读取当前物品特殊值。
 local Config=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Consumables=require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
@@ -206,8 +207,8 @@ function M.Think(bot)
 				TrackReceipt(bot,state,item)
 				bot.THD_LotusCast={health=bot:GetHealth(),untilAt=confirmUntil}
 				if usable[name]=='banner' then
-					state.bannerDuration=item:GetSpecialValueInt('duration');bot:Action_UseAbilityOnLocation(item,point)
-				else bot:Action_UseAbility(item) end
+					state.bannerDuration=item:GetSpecialValueInt('duration');bot:Action_UseAbilityOnLocation(item,point); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "THDFuncLib/modes/shared/map_resource_items.lua:M.Think:209", "Action_UseAbilityOnLocation", point, nil, nil) end) end
+				else bot:Action_UseAbility(item); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, item, "THDFuncLib/modes/shared/map_resource_items.lua:M.Think:210", "Action_UseAbility", nil, nil, nil) end) end end
 				Actions.NoteIssued(bot,'item',item,point);Actions.Protect(bot,item,0.25)
 				Log(bot,'issued',name,point and 'support_push_wave' or 'self_restore')
 				if Config.DEBUG then

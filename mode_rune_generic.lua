@@ -1,8 +1,12 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Tasks = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local MapResources=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/map_resources')
+local OpeningRune=require(GetScriptDirectory()..'/THDFuncLib/modes/rune/opening_rune')
 local LocalRoutes=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/local_route_candidates')
+local OpeningRoute=require(GetScriptDirectory()..'/THDFuncLib/modes/rune/opening_route')
+local OpeningTrace=require(GetScriptDirectory()..'/THDFuncLib/modes/rune/opening_trace')
 local SkillMovement = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_avoidance')
 local TowerSafety = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/tower_safety')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
@@ -27,10 +31,12 @@ local RUNE_POWER_MAX_DIST_MULTIPLIER = 3.0
 local RUNE_BOUNTY_NON_LANING_SCALE = 0.55
 local RUNE_POWER_NON_LANING_SCALE = 0.75
 local RUNE_ACTIVE_STICKY_SECONDS = 6.0
-local RUNE_ACTIVE_STICKY_DESIRE = 0.72
-local RUNE_ACTIVE_STICKY_NEAR_DESIRE = 0.82
+local RUNE_FINISH_DESIRE = 0.96
+local RUNE_FINISH_SECONDS = 1.5
+local RUNE_TEAM_OTHER_SCALE = 0.75
+local RUNE_SCOUT_DESIRE_CAP = 0.35
+local RUNE_POLICY_VERSION = 'RUNE-SELECTION-20261020-R1'
 local RUNE_PICKUP_DISTANCE = 150
-local RUNE_CHAIN_PICKUP_DISTANCE = 900
 local RUNE_RECENT_PICKUP_IGNORE_SECONDS = 1.5
 local RUNE_SAFE_ABORT_RADIUS = 900
 local RUNE_DANGER_ABORT_RADIUS = 1700
@@ -86,7 +92,7 @@ local function SetRuneOutcome(status,reason)
 	runeExecutionOutcome={status=status,reason=reason}
 end
 
-local function RuneMove(unit, actionName, location, interval, distance, exact)
+local function RuneMove(unit, actionName, location, interval, distance, exact, feedback)
 	return J.ActionMoveToLocation(unit, actionName, location, interval, distance, function(point)
 		-- 最后触碰不能被避障替换成远离符点的路点；无法精确到点时直接让出。
 		if exact and Geometry.Distance(point,location)>1 then return false end
@@ -94,7 +100,7 @@ local function RuneMove(unit, actionName, location, interval, distance, exact)
 		if observation.available~=true or not Geometry.ValidateMovementSegment(unit:GetLocation(), point, observation.towers, 96) then return false end
 		if actionName=='idle_available_rune' and #J.GetLastSeenEnemiesNearLoc(unit:GetLocation(), Geometry.Distance(unit:GetLocation(),point)+1200)>0 then return false end
 		return Geometry.ValidateLocalTerrainSegment(unit:GetLocation(), point, true)
-	end)
+	end,feedback)
 end
 
 local function IdleRuneSafe(rune)
@@ -186,308 +192,151 @@ end
 local activeRuneReason='none'
 local function GetActiveRuneDesire()
 	activeRuneReason='active'
-	if idleRuneTask ~= nil then
-		if ValidateIdleRuneTask() then return 0.28 end
-		ClearActiveRuneTarget()
-		activeRuneReason='idle_rune_invalid'
-		return BOT_MODE_DESIRE_NONE
+	local active=Tasks.Active(bot,'rune')
+	if not active then activeRuneReason='no_active_task';return BOT_MODE_DESIRE_NONE end
+	if idleRuneTask~=nil then
+		if ValidateIdleRuneTask() then return 0.28*(active.teamScale or 1) end
+		ClearActiveRuneTarget();activeRuneReason='idle_rune_invalid';return 0
 	end
-	if wisdomRuneInfo[3] then
-		local observation=wisdomRuneInfo[2] and WisdomObservation(wisdomRuneInfo[2])
+	-- 在途只重算同一目标的当前价值，不重新选符，也不因进入模式改用另一套高分。
+	if active.kind=='wisdom' then
+		local observation=WisdomObservation(active.key)
 		if not observation then activeRuneReason='wisdom_observation_unavailable';return 0 end
 		if observation.state=='empty' then activeRuneReason='wisdom_observed_empty';return 0 end
-		local wisdomLoc = observation.location
-		if wisdomLoc ~= nil and X.ShouldAbortWisdomRune(wisdomLoc) then
-			MarkWisdomRuneAbandoned()
-			activeRuneReason='wisdom_unsafe'
-			return BOT_MODE_DESIRE_NONE
+		if MapResources.WisdomConsumed(bot,active.key,observation,active.resourceBatch) then activeRuneReason='wisdom_batch_consumed';return 0 end
+		if X.ShouldAbortWisdomRune(observation.location,observation) then
+			MarkWisdomRuneAbandoned();activeRuneReason='wisdom_unsafe';return 0
 		end
-
-		if wisdomLoc ~= nil
-		and observation.state=='ready' and GetUnitToLocationDistance(bot, wisdomLoc) <= observation.radius-32
-		then
-			return BOT_MODE_DESIRE_ABSOLUTE
-		end
-
-		return observation.state=='ready' and RUNE_ACTIVE_STICKY_NEAR_DESIRE or math.min(0.35,X.GetWisdomDesire(wisdomLoc))
+		local score,phase=X.GetWisdomValue(observation,active.teamScale or 1)
+		active.phase,active.baseScore=phase,score
+		-- 已开始的原生区域倒计时保留原有有界收尾；危险判断仍在前面。
+		if active.resourceClaimAt and observation.state=='ready'
+		and GetUnitToLocationDistance(bot,observation.location)<=observation.radius
+		and DotaTime()<(active.resourceClaimUntil or -90) then return BOT_MODE_DESIRE_ABSOLUTE end
+		activeRuneReason='wisdom_'..observation.state
+		return score
 	end
-
-	if bot:GetActiveMode() ~= BOT_MODE_RUNE then activeRuneReason='not_active_mode';return BOT_MODE_DESIRE_NONE end
-
-	if ClosestRune == nil or ClosestRune == -1 then
-		activeRuneReason='missing_rune_target'
-		return BOT_MODE_DESIRE_NONE
+	if bot:GetActiveMode()~=BOT_MODE_RUNE then activeRuneReason='not_active_mode';return 0 end
+	if ClosestRune==nil or ClosestRune==-1 then activeRuneReason='missing_rune_target';return 0 end
+	local location=GetRuneSpawnLocation(ClosestRune)
+	if not location then activeRuneReason='missing_rune_location';return 0 end
+	ClosestDistance=GetUnitToLocationDistance(bot,location);nRuneStatus=GetRuneStatus(ClosestRune)
+	if X.ShouldAbortRune(ClosestRune,location,ClosestDistance) or X.IsEnemyPickRune(ClosestRune) then
+		X.MarkRuneAbandoned(ClosestRune);activeRuneReason='rune_unsafe';return 0
 	end
-
-	if not X.IsSuitableToPickRune() then
-		activeRuneReason='unsuitable_to_pick'
-		return BOT_MODE_DESIRE_NONE
+	if nRuneStatus==RUNE_STATUS_UNKNOWN then
+		active.scoutUntil=active.scoutUntil or (active.startedAt+RUNE_ACTIVE_STICKY_SECONDS)
+		if DotaTime()>=active.scoutUntil then activeRuneReason='rune_scout_timeout';return 0 end
+	elseif nRuneStatus==RUNE_STATUS_MISSING and active.waitUntil and DotaTime()>=active.waitUntil then
+		activeRuneReason='rune_spawn_wait_timeout';return 0
 	end
-
-	local runeLoc = GetRuneSpawnLocation(ClosestRune)
-	if runeLoc == nil then
-		activeRuneReason='missing_rune_location'
-		return BOT_MODE_DESIRE_NONE
+	local score,phase=X.GetRuneValue(ClosestRune,ClosestDistance,nRuneStatus,GetRuneType(ClosestRune),active.teamScale or 1)
+	if nRuneStatus==RUNE_STATUS_MISSING and active.waitUntil and DotaTime()<active.waitUntil
+	and DotaTime()>=active.waitUntil-1.5 then
+		-- 跨过刷新时刻只保留原预算内的短观察宽限，不重新开启空点等待。
+		score=math.min(X.GetScaledDesire(BOT_MODE_DESIRE_LOW,ClosestDistance,MAX_DIST),RUNE_SCOUT_DESIRE_CAP)*(active.teamScale or 1)
 	end
-
-	ClosestDistance = GetUnitToLocationDistance(bot, runeLoc)
-	if ClosestDistance > 6000 then
-		activeRuneReason='rune_too_far'
-		return BOT_MODE_DESIRE_NONE
+	active.phase,active.baseScore=phase,score
+	if phase=='pickup_ready' then
+		active.finishUntil=active.finishUntil or DotaTime()+RUNE_FINISH_SECONDS
+		if DotaTime()>=active.finishUntil then activeRuneReason='rune_finish_timeout';return 0 end
 	end
-
-	if X.ShouldAbortRune(ClosestRune, runeLoc, ClosestDistance) then
-		activeRuneReason='rune_unsafe'
-		X.MarkRuneAbandoned(ClosestRune)
-		ClearActiveRuneTarget()
-		return BOT_MODE_DESIRE_NONE
-	end
-
-	nRuneStatus = GetRuneStatus(ClosestRune)
-	activeRuneReason=nRuneStatus==RUNE_STATUS_AVAILABLE and 'rune_available'
-		or (nRuneStatus==RUNE_STATUS_MISSING and 'rune_missing' or 'rune_unknown')
-	if nRuneStatus == RUNE_STATUS_AVAILABLE then
-		if ClosestDistance < 700 then
-			return RUNE_ACTIVE_STICKY_NEAR_DESIRE
-		end
-		return RUNE_ACTIVE_STICKY_DESIRE
-	end
-
-	if nRuneStatus == RUNE_STATUS_UNKNOWN
-	and DotaTime() - runeModeStartTime < RUNE_ACTIVE_STICKY_SECONDS then
-		return RUNE_ACTIVE_STICKY_DESIRE
-	end
-
-	if nRuneStatus == RUNE_STATUS_MISSING
-	and ClosestDistance < 350
-	and DotaTime() - runeModeStartTime < 1.5 then
-		return BOT_MODE_DESIRE_MODERATE
-	end
-
-	return BOT_MODE_DESIRE_NONE
+	activeRuneReason=score>0 and ('rune_'..phase) or 'rune_no_value'
+	return score
 end
 
 local function ComputeDesire()
-	if not Utils.AllowModeDesire(bot, 'rune') then CandidateDebug.Note('mode_switch_lock'); return BOT_MODE_DESIRE_NONE end
-	if not bot:IsHero() or not bot:IsAlive() or not string.find(botName, "hero") or bot:IsIllusion() or bot.isBear then CandidateDebug.Note('invalid_bot'); return BOT_MODE_DESIRE_NONE end
-    if DotaTime() > 2 * 60 and DotaTime() < 6 * 60 and GetUnitToLocationDistance(bot, GetRuneSpawnLocation(RUNE_POWERUP_2)) < 150
-	then
-        CandidateDebug.Note('early_power_rune_wait')
-        return 0
-    end
-
-	-- 如果在打高地 就别撤退去干别的
-	if J.Utils.IsTeamPushingSecondTierOrHighGround(bot) then
-		CandidateDebug.Note('team_push_proximity')
-		return BOT_MODE_DESIRE_NONE
+	if not Utils.AllowModeDesire(bot,'rune') then CandidateDebug.Note('mode_switch_lock');return 0 end
+	if not bot:IsHero() or not bot:IsAlive() or not string.find(botName,'hero') or bot:IsIllusion() or bot.isBear then CandidateDebug.Note('invalid_bot');return 0 end
+	if J.Utils.IsTeamPushingSecondTierOrHighGround(bot) then CandidateDebug.Note('team_push_proximity');return 0 end
+	if J.GetEnemiesAroundAncient(bot,3200)>0 then CandidateDebug.Note('ancient_pressure');return 0 end
+	if DotaTime()-J.Utils.GameStates.recentDefendTime<2 then CandidateDebug.Note('recent_defense');return 0 end
+	botActiveMode=bot:GetActiveMode()
+	if bot:IsInvulnerable() and J.GetHP(bot)>0.95 and bot:DistanceFromFountain()<100 then
+		CandidateDebug.Note('fountain_exit');return BOT_MODE_DESIRE_ABSOLUTE
 	end
-
-	if J.GetEnemiesAroundAncient(bot, 3200) > 0 then
-		CandidateDebug.Note('ancient_pressure')
-		return BOT_MODE_DESIRE_NONE
+	minute=math.floor(DotaTime()/60);second=DotaTime()%60
+	if OpeningRune.InWindow() then
+		local candidate,outcome=X.MakeOpeningCandidate(nil,false)
+		CandidateDebug.Note(outcome and outcome.reason or candidate.reason)
+		if outcome then OpeningRune.Finish(bot,candidate,outcome);return 0 end
+		CandidateDebug.Detail('opening_role',candidate.openingRole)
+		CandidateDebug.Detail('opening_phase',candidate.phase)
+		return candidate.score,candidate
 	end
-
-	if DotaTime() - J.Utils.GameStates.recentDefendTime < 2 then
-		CandidateDebug.Note('recent_defense')
-		return BOT_MODE_DESIRE_NONE
-	end
-
-    botActiveMode = bot:GetActiveMode()
-
-	if bot:IsInvulnerable() and J.GetHP(bot) > 0.95 and bot:DistanceFromFountain() < 100 then
-        CandidateDebug.Note('fountain_exit')
-        return BOT_MODE_DESIRE_ABSOLUTE
-    end
-
-	local activeRuneDesire = GetActiveRuneDesire()
-	if activeRuneDesire > BOT_MODE_DESIRE_NONE then
-		CandidateDebug.Note('active_rune_task')
-		return activeRuneDesire
-	end
-
-	local wrDesire = ConsiderWisdomRune()
-	if wrDesire > 0.1 then
-		CandidateDebug.Note('wisdom_candidate')
-		return wrDesire
-	end
-
-	if DotaTime() > RUNE_LATE_GAME_TIME and not X.IsNearRune(bot, RUNE_LATE_NEAR_DISTANCE) then
-		CandidateDebug.Note('late_rune_too_far')
-		return BOT_MODE_DESIRE_NONE
-	end
-
-	if DotaTime() > 30 * 60 and not X.IsNearRune(bot, RUNE_VERY_LATE_NEAR_DISTANCE) then
-		CandidateDebug.Note('very_late_rune_too_far')
-		return BOT_MODE_DESIRE_NONE
-	end
-
-	local idleCandidate = DotaTime() > -10 and bot:GetCurrentActionType() == BOT_ACTION_TYPE_IDLE
-	if idleCandidate and (DotaTime() < 0 or bot:GetLevel() <= 15 or bot:GetActiveModeDesire() > 0) then
-		CandidateDebug.Note('idle_has_owner_or_laning')
-		return BOT_MODE_DESIRE_NONE
-	end
-
-    minute = math.floor(DotaTime() / 60)
-    second = DotaTime() % 60
-
-    if not X.IsSuitableToPickRune() then
-        CandidateDebug.Note('unsuitable_rune_mode')
-        return BOT_MODE_DESIRE_NONE
-    end
-
-    if DotaTime() < 0 and not bot:WasRecentlyDamagedByAnyHero(5.0)
-    then
-        local nEnemyHeroes = J.GetLastSeenEnemiesNearLoc(bot:GetLocation(), 2000)
-        if #nEnemyHeroes <= 1 then
-            CandidateDebug.Note('pregame_rune')
-            return RemapValClamped(J.GetHP(bot), 0.2, 0.8, BOT_MODE_DESIRE_NONE, BOT_MODE_DESIRE_MODERATE)
-        end
-    end
-
-    if J.IsLateGame() and X.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(), 2800) then
-        MAX_DIST = 900
-    else
-        MAX_DIST = 1600
-    end
-
-    ClosestRune, ClosestDistance = X.GetBotClosestRune()
-
-	if ClosestRune ~= -1 and ClosestDistance < 6000 then
-		local nRuneType = GetRuneType(ClosestRune)
-        nRuneStatus = GetRuneStatus(ClosestRune)
-
-		if X.ShouldAbortRune(ClosestRune, GetRuneSpawnLocation(ClosestRune), ClosestDistance) then
-			X.MarkRuneAbandoned(ClosestRune)
-			CandidateDebug.Note('rune_danger_abort')
-			return 0
+	if DotaTime()<0 then CandidateDebug.Note('pregame_unavailable');return 0 end
+	MAX_DIST=J.IsLateGame() and X.IsUnitAroundLocation(GetAncient(GetTeam()):GetLocation(),2800) and 900 or 1600
+	-- 一次评分复用同一份Bot可见敌人列表；逐点失败不再遮挡其它可执行候选。
+	local context={enemies=J.GetEnemiesNearLoc(bot:GetLocation(),6000)}
+	local best=nil
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch,'ConsiderWisdomRune') end
+	local wrDesire,wrCandidate=ConsiderWisdomRune(context)
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind,'mode_rune_generic.lua:ComputeDesire:wrDesire','ConsiderWisdomRune') end
+	if wrCandidate then best=wrCandidate end
+	if X.IsSuitableToPickRune() then
+		local idleState=nil
+		if bot:GetCurrentActionType()==BOT_ACTION_TYPE_IDLE then
+			idleState=bot:GetLevel()>15 and bot:GetActiveModeDesire()<=0 and 'local' or 'owned'
 		end
-
-		if X.IsEnemyPickRune(ClosestRune) then
-			X.MarkRuneAbandoned(ClosestRune)
-			CandidateDebug.Note('enemy_picked_rune')
-			return 0
+		for _,rune in ipairs(nRuneList) do
+			local candidate=X.GetRuneCandidate(rune,context,idleState)
+			if candidate and (not best or candidate.score>best.score
+				or (candidate.score==best.score and candidate.distance<best.distance)) then best=candidate end
 		end
-
-		if idleCandidate then
-			local safe, reason = IdleRuneSafe(ClosestRune)
-			if not safe then CandidateDebug.Note('idle_rune_' .. tostring(reason)); return 0 end
-			-- IDLE 只接已出现、可达的近处符文；冻结目标，不升级为普通符文的高粘性欲望。
-			idleRuneTask = {rune = ClosestRune, expiresAt = DotaTime() + 6.0,
-				progressAt = DotaTime(), bestDistance = ClosestDistance, nextSafetyAt = DotaTime() + 0.5}
-			CandidateDebug.Note('idle_available_rune')
-			CandidateDebug.Detail('idle_rune_target', ClosestRune)
-			return 0.28
-		end
-
-        if ClosestRune == RUNE_BOUNTY_1 or ClosestRune == RUNE_BOUNTY_2 then
-            if nRuneStatus == RUNE_STATUS_AVAILABLE then
-				if DotaTime() > 2 * 60 and DotaTime() < 20 * 60 then
-					if J.IsInLaningPhase() then
-						CandidateDebug.Note('rune_branch_p816_L284')
-						return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.82)
-					end
-
-					CandidateDebug.Note('rune_branch_p816_L287')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.78, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-				end
-
-                CandidateDebug.Note('rune_branch_p816_L290')
-                return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.82, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-            elseif nRuneStatus == RUNE_STATUS_UNKNOWN
-                and DotaTime() > 2 * 60 + 50
-                and ((minute % 3 == 0) or (minute % 3 == 2 and second > 45))
-            then
-				if DotaTime() > 2 * 60 and DotaTime() < 20 * 60 then
-					if J.IsInLaningPhase() then
-						CandidateDebug.Note('rune_branch_p816_L297')
-						return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.78)
-					end
-
-					CandidateDebug.Note('rune_branch_p816_L300')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_LOW, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.72, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-				end
-
-                CandidateDebug.Note('rune_branch_p816_L303')
-                return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.82, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-            elseif nRuneStatus == RUNE_STATUS_MISSING
-                and DotaTime() > 2 * 60
-                and (minute % 3 == 2 and second > 52)
-            then
-				if DotaTime() > 2 * 60 and DotaTime() < 20 * 60 then
-					CandidateDebug.Note('rune_branch_p816_L309')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_LOW, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.70, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-				end
-
-                CandidateDebug.Note('rune_branch_p816_L312')
-                return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, RUNE_BOUNTY_MAX_DIST, 0.76, RUNE_BOUNTY_NON_LANING_SCALE, 0.45)
-            end
-        else
-            if nRuneStatus == RUNE_STATUS_AVAILABLE then
-				if nRuneType == RUNE_WATER and (J.GetHP(bot) < 0.6 or J.GetMP(bot) < 0.5) then
-					CandidateDebug.Note('rune_branch_p816_L317')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH, ClosestDistance, 3200)
-				else
-					if nRuneType == RUNE_WATER then
-						CandidateDebug.Note('rune_branch_p816_L320')
-						return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST)
-					else
-						if X.IsPowerRune(ClosestRune) then
-							CandidateDebug.Note('rune_branch_p816_L323')
-							return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH, ClosestDistance, MAX_DIST * RUNE_POWER_MAX_DIST_MULTIPLIER, 0.85, RUNE_POWER_NON_LANING_SCALE, 0.55)
-						else
-							CandidateDebug.Note('rune_branch_p816_L325')
-							return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST * 2.5)
-						end
-					end
-				end
-            elseif nRuneStatus == RUNE_STATUS_UNKNOWN
-                and DotaTime() > 113
-            then
-				if DotaTime() > 5 * 60 then
-					if X.IsPowerRune(ClosestRune) then
-						CandidateDebug.Note('rune_branch_p816_L334')
-						return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST * RUNE_POWER_MAX_DIST_MULTIPLIER, 0.78, RUNE_POWER_NON_LANING_SCALE, 0.55)
-					end
-
-					CandidateDebug.Note('rune_branch_p816_L337')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST * 2.5)
-				else
-					CandidateDebug.Note('rune_branch_p816_L339')
-					return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST)
-				end
-            elseif nRuneStatus == RUNE_STATUS_MISSING
-                and DotaTime() > 60
-                and (minute % 2 == 1 and second > 53)
-            then
-                CandidateDebug.Note('rune_branch_p816_L345')
-                return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE, ClosestDistance, MAX_DIST)
-            end
-        end
-    end
-
-    CandidateDebug.Note('no_rune_candidate')
-    return 0
+	end
+	if not best then CandidateDebug.Note('no_rune_candidate');return 0 end
+	CandidateDebug.Note(best.reason)
+	CandidateDebug.Detail('resource_kind',best.kind);CandidateDebug.Detail('resource_key',best.key)
+	CandidateDebug.Detail('resource_phase',best.phase);CandidateDebug.Detail('resource_base',best.baseScore)
+	CandidateDebug.Detail('resource_team_scale',best.teamScale)
+	return best.score,best
 end
 
-function ConsiderWisdomRune()
-	if not ExecutionConfig.MAP_RESOURCES_ENABLED or bot:GetLevel()>=30 or DotaTime()<7*60 then return 0 end
+function ConsiderWisdomRune(context)
+	if not ExecutionConfig.MAP_RESOURCES_ENABLED or bot:GetLevel()>=30 or DotaTime()<7*60 then
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderWisdomRune','mode_rune_generic.lua:ConsiderWisdomRune:disabled') end
+		return 0
+	end
 	timeInMin=X.GetMulTime();X.UpdateWisdom()
-	WisdomObservation(1);WisdomObservation(2)
 	local towers=bot:GetNearbyTowers(700,true)
 	if (#towers>0 and bot:WasRecentlyDamagedByTower(1) and J.GetHP(bot)<0.3)
-	or #J.GetEnemiesNearLoc(bot:GetLocation(),1200)>0 then return 0 end
-	local spot=X.GetWisdomRuneSpot()
-	local observation=spot and WisdomObservation(spot)
-	if not observation then MapResources.Log(bot,nil,'unknown','wisdom_bridge_unavailable');return 0 end
-	if observation.state=='empty' or X.IsWisdomRuneAbandoned(spot) or not MapResources.CanTry(bot,'wisdom',spot) then return 0 end
-	if not X.ShouldTryWisdomRune(observation.location) then return 0 end
-	local score=X.GetWisdomDesire(observation.location)
-	-- 未见到实际就绪时只允许低优先级侦察，不把刷新日历当作符仍存在的证据。
-	if observation.state=='unknown' then score=math.min(score,0.35) end
-	if score<=0 then return 0 end
-	wisdomRuneInfo={DotaTime(),spot,true};wisdomRuneEnterTime=-9999
-	MapResources.Log(bot,observation,observation.state=='ready' and 'ready' or 'unknown','wisdom_candidate')
-	return score
+	or #X.RuneEnemiesNear(bot:GetLocation(),1200,context)>0 then
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderWisdomRune','mode_rune_generic.lua:ConsiderWisdomRune:unsafe') end
+		return 0
+	end
+	local best=nil
+	-- 两侧各自核对观察、消费批次和安全准入；己方空点不再提前结束整个智慧符评估。
+	for spot=1,2 do
+		local observation=WisdomObservation(spot)
+		if X.CanVisitWisdomSpot(spot) and not observation then MapResources.Log(bot,nil,'unknown','wisdom_bridge_unavailable') end
+		if X.CanVisitWisdomSpot(spot) and observation and observation.state~='empty'
+		and not X.IsWisdomRuneAbandoned(spot) and X.ShouldTryWisdomRune(observation.location)
+		and not X.ShouldAbortWisdomRune(observation.location,observation,context) then
+			local canTry,reason=MapResources.CanTry(bot,'wisdom',spot,observation)
+			if canTry then
+				local scale=X.GetRuneTeamPreference(observation.location)
+				local score,phase=X.GetWisdomValue(observation,scale)
+				if score>0.1 then
+					local snapshot={rune=-1,distance=-1,status=-1,wisdom={DotaTime(),spot,true},
+						wisdomEnter=-9999,minute=timeInMin}
+					local candidate=X.MakeRuneTask(snapshot)
+					candidate.phase,candidate.baseScore,candidate.teamScale=phase,score,scale
+					candidate.distance=GetUnitToLocationDistance(bot,observation.location)
+					candidate.resourceState=observation.state;candidate.reason='wisdom_'..phase
+					candidate=X.PrepareRuneCandidate(candidate)
+					if candidate and (not best or candidate.score>best.score
+						or (candidate.score==best.score and candidate.distance<best.distance)) then best=candidate end
+				end
+			elseif reason=='wisdom_batch_consumed' then MapResources.Log(bot,observation,'consumed',reason) end
+		end
+	end
+	if not best then
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderWisdomRune','mode_rune_generic.lua:ConsiderWisdomRune:no_candidate') end
+		return 0
+	end
+	MapResources.Log(bot,WisdomObservation(best.key),best.resourceState,'wisdom_candidate')
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch,'ConsiderWisdomRune','mode_rune_generic.lua:ConsiderWisdomRune:selected') end
+	return best.score,best
 end
 
 local function CaptureRuneState()
@@ -508,7 +357,6 @@ local function RuneTask(snapshot)
 	local kind,location,key='rune',nil,snapshot.rune
 	if snapshot.wisdom[3] then
 		kind,key='wisdom',snapshot.wisdom[2];location=wisdomRuneSpots[key]
-	elseif DotaTime()<0 then kind,key='pregame','pregame'
 	elseif bot:IsInvulnerable() and J.GetHP(bot)>0.95 and bot:DistanceFromFountain()<100 then
 		local lane=bot:GetAssignedLane()
 		if lane~=LANE_TOP and lane~=LANE_MID and lane~=LANE_BOT then lane=LANE_MID end
@@ -517,30 +365,70 @@ local function RuneTask(snapshot)
 	local observation=kind=='wisdom' and WisdomObservation(key)
 	if observation then location=observation.location end
 	return {kind=kind,key=key,location=location,snapshot=snapshot,reason=kind,
-		resourceIdentity=observation and observation.identity,deadline=kind=='wisdom' and snapshot.wisdom[1]+30 or (kind=='fountain' and DotaTime()+6 or nil),
+		resourceIdentity=observation and observation.identity,resourceBatch=kind=='wisdom' and snapshot.minute or nil,
+		deadline=kind=='wisdom' and snapshot.wisdom[1]+30 or (kind=='fountain' and DotaTime()+6 or nil),
 		arrivalRadius=kind=='wisdom' and WISDOM_RUNE_PICKUP_RADIUS or RUNE_PICKUP_DISTANCE,stallSeconds=6}
+end
+X.MakeRuneTask=RuneTask
+function X.MakeOpeningCandidate(active,fresh)
+	local candidate,outcome=OpeningRune.Evaluate(bot,active,fresh)
+	if outcome then return candidate,outcome end
+	-- 候选只携带快照；分组和阶段在OnStart/Think取得任务后才提交。
+	local snapshot=CaptureRuneState()
+	snapshot.rune=candidate.key=='mid' and -1 or candidate.key
+	snapshot.status=candidate.key=='mid' and -1 or GetRuneStatus(candidate.key)
+	snapshot.wisdom={0,0,false};snapshot.idle=nil
+	candidate.snapshot=snapshot
+	if not candidate.pickupIssuedAt and candidate.phase=='take' and candidate.openingRole=='picker'
+	and X.CanFinishRune(candidate.key,GetUnitToLocationDistance(bot,candidate.location)) then
+		candidate.finishUntil=candidate.finishUntil or DotaTime()+RUNE_FINISH_SECONDS
+		if DotaTime()>=candidate.finishUntil then return candidate,{status='INVALID',reason='opening_finish_timeout'} end
+		candidate.score=RUNE_FINISH_DESIRE
+	end
+	return candidate
+end
+local function CheckRuneProgress(task)
+	if task.kind=='opening' then return OpeningRoute.CheckProgress(bot,task) and task or nil end
+	local previous=task.bestDistance
+	local checked=Tasks.Check(bot,'rune',true)
+	-- 只复用任务框架确认的真实接近；到达区域和施法保护刷新progressAt不记新收益。
+	if checked and previous and checked.bestDistance and checked.bestDistance<previous-48 then
+		checked.valueProgressAt=DotaTime()
+	end
+	return checked
 end
 local function ValidateRuneCandidate(task,fresh)
 	if not task then return false,'missing_candidate' end
-	if task.kind=='rune' then
+	if task.kind=='opening' then return OpeningRune.Valid(task)
+	elseif task.kind=='rune' then
 		local known=false;for _,rune in ipairs(nRuneList) do if rune==task.key then known=true;break end end
 		if not known or not task.location or task.snapshot.rune~=task.key then return false,'invalid_rune_target' end
-		if fresh and task.snapshot.status==RUNE_STATUS_AVAILABLE and GetRuneStatus(task.key)~=RUNE_STATUS_AVAILABLE then
-			return false,'rune_changed_before_commit'
-		end
-		if fresh and task.snapshot.status==RUNE_STATUS_UNKNOWN and GetRuneStatus(task.key)==RUNE_STATUS_MISSING then
-			return false,'rune_missing_before_commit'
+		if fresh and task.snapshot.status~=GetRuneStatus(task.key) then return false,'rune_changed_before_commit' end
+		if not task.pickupIssuedAt and task.phase=='pickup_ready' then
+			if DotaTime()>=(task.finishUntil or math.huge) then return false,'rune_finish_timeout' end
+			if fresh and not X.CanFinishRune(task.key,GetUnitToLocationDistance(bot,task.location)) then return false,'rune_finish_no_longer_ready' end
 		end
 	elseif task.kind=='wisdom' then
 		if not task.location or not task.snapshot.wisdom[3] or task.snapshot.wisdom[2]~=task.key then return false,'invalid_wisdom_target' end
+		-- 缓存候选和在途任务冻结刷新批次，跨轮后先释放旧任务，不能替新一轮记消费。
+		if task.resourceBatch~=MapResources.WisdomBatch() then return false,'wisdom_batch_changed' end
 		if DotaTime()>=(task.deadline or -90) then return false,'wisdom_task_deadline' end
 		local observation=WisdomObservation(task.key)
 		if not observation or observation.identity~=task.resourceIdentity then return false,'wisdom_observation_unavailable' end
 		if fresh and observation.state=='empty' then return false,'wisdom_empty_before_commit' end
+		if fresh and task.resourceState and task.resourceState~=observation.state then return false,'wisdom_state_changed_before_commit' end
+		if fresh and task.phase=='claim_ready' and (not X.CanStartRuneFinish()
+		or GetUnitToLocationDistance(bot,observation.location)>math.max(64,observation.radius-32)) then
+			return false,'wisdom_claim_no_longer_ready'
+		end
+		if fresh then
+			local canTry,reason=MapResources.CanTry(bot,'wisdom',task.key,observation)
+			if not canTry then return false,reason end
+		end
 	elseif task.kind=='fountain' then
 		if not task.location then return false,'fountain_exit_location_missing' end
 		if DotaTime()>=(task.deadline or -90) then return false,'fountain_exit_deadline' end
-	elseif task.kind=='pregame' and DotaTime()>=0 then return false,'pregame_ended' end
+	end
 	return true
 end
 local function RuneMissionSafe()
@@ -562,9 +450,10 @@ local function RuneMissionSafe()
 	local distance=GetUnitToLocationDistance(bot,task.location)
 	return distance<=RUNE_PICKUP_DISTANCE or (distance<=700 and Tasks.ProgressScore(bot,'rune',0.5,true)>0.5),'strategic_commitment'
 end
-local pendingRuneSnapshot=nil
+local pendingRuneCandidate=nil
 local runeContinuation=nil
 local runeSession=0
+local initializedRuneTask=nil
 local runeRejected={}
 local lateRuneReceipts={}
 local claimedRuneReceiptSequence=0
@@ -573,16 +462,42 @@ local function RuneIdentity(task)
 	return tostring(task.kind)..':'..tostring(task.key)..(task.kind=='wisdom' and ':'..tostring(task.snapshot.minute) or '')
 end
 local function ObservedRuneStatus(task)
-	return task and task.kind=='rune' and task.key and task.key~=-1 and GetRuneStatus(task.key) or -1
+	return task and (task.kind=='rune' or task.kind=='opening') and type(task.key)=='number'
+		and task.key~=-1 and GetRuneStatus(task.key) or -1
 end
 local function LogRune(event,task,reason,score)
 	if not ExecutionConfig.DEBUG or not task then return end
 	local now=DotaTime()
 	if (event=='active' or event=='admission_rejected') and now-runeLogAt<2 then return end
 	runeLogAt=now
+	local route=task.openingRoute
+	local waypoint=route and route.points[route.index]
 	print(string.format('[BOT][RuneTask] run=%s time=%.3f pid=%s event=%s session=%s target=%s rune_status=%s distance=%.1f score=%s reason=%s progress_at=%s started_at=%s retry_at=%s',
 		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),event,tostring(task.runeSession),RuneIdentity(task),ObservedRuneStatus(task),
-		task.location and GetUnitToLocationDistance(bot,task.location) or -1,tostring(score),tostring(reason),tostring(task.progressAt),tostring(task.startedAt),tostring(task.retryAt)))
+		task.location and GetUnitToLocationDistance(bot,task.location) or -1,tostring(score),tostring(reason),tostring(task.progressAt),tostring(task.startedAt),tostring(task.retryAt))
+		..string.format(' revision=%s phase=%s base_score=%s team_scale=%s finish_until=%s scout_until=%s wait_until=%s',
+			RUNE_POLICY_VERSION,tostring(task.phase),tostring(task.baseScore),tostring(task.teamScale),
+			tostring(task.finishUntil),tostring(task.scoutUntil),tostring(task.waitUntil))
+		..' session_entry='..tostring(task.runeSessionEntry)
+		..(task.kind=='opening' and string.format(' opening_revision=%s group=%s role=%s picker=%s staged=%s enemies=%s recent=%s lower_count=%s ambush=%s wasteland_lower=%s deadline=%s',
+			OpeningRune.VERSION,tostring(task.openingGroup),tostring(task.openingRole),tostring(task.openingPicker),
+			tostring(task.openingStaged),tostring(task.openingEnemies),tostring(task.openingRecent),
+			tostring(task.openingLowerCount),tostring(task.openingAmbush),tostring(task.openingLowerDefense),tostring(task.deadline))
+			..string.format(' route_status=%s route_lane=%s route_index=%s route_count=%s waypoint_x=%s waypoint_y=%s waypoint_distance=%.1f step_x=%s step_y=%s move_started_at=%s wait=%s route_rejected=%s',
+				tostring(route and route.status),tostring(route and route.lane),tostring(route and route.index),tostring(route and #route.points),
+				tostring(waypoint and waypoint.location.x),tostring(waypoint and waypoint.location.y),
+				waypoint and GetUnitToLocationDistance(bot,waypoint.location) or -1,
+				tostring(route and route.step and route.step.x),tostring(route and route.step and route.step.y),
+				tostring(route and route.startedAt),tostring(task.openingWait),tostring(route and route.rejectedReason))
+			..string.format(' route_method=%s move_result=%s motion_at=%s departed_at=%s assembled_at=%s',
+				tostring(route and route.method),tostring(route and route.moveResult),tostring(route and route.motionAt),
+				tostring(task.openingDepartedAt),tostring(task.openingAssembledAt))
+			..string.format(' opening_plan=%s journey_index=%s group_count=%s required=%s nearby=%s available=%s advance_at=%s late_terminal_applied=%s members=%s',
+				tostring(task.openingPlanID),tostring(task.openingJourneyIndex),tostring(task.openingGroupCount),tostring(task.openingRequired),tostring(task.openingNearby),tostring(task.openingAvailable),
+				tostring(task.openingAdvanceAt),tostring(task.openingLateTerminalApplied),tostring(task.openingMembers))
+			..string.format(' support=%s threats=%s remembered=%s outnumbered=%s support_members=%s threat_members=%s',
+				tostring(task.openingSupport),tostring(task.openingThreats),tostring(task.openingRemembered),tostring(task.openingOutnumbered),
+				tostring(task.openingSupportMembers),tostring(task.openingThreatMembers)) or ''))
 end
 local function RejectRune(task,reason)
 	if not task then return end
@@ -623,9 +538,11 @@ local function PickupOutcome(task)
 	end
 	return {status='WAITING',reason=DotaTime()>=(task.pickupDeadline or math.huge) and 'pickup_receipt_grace' or 'pickup_confirmation'}
 end
-local function FinishRune(task,outcome)
+local function FinishRune(task,outcome,suspend)
+	OpeningRune.Finish(bot,task,outcome)
 	-- 动作预算结束立即让出模式；迟到的自身激活回执另用短账本核对，不继续占用动作保护。
-	if task and task.pickupIssuedAt and outcome.status~='COMPLETE' then
+	-- 符点已空只结束动作任务，尚无自身激活回执的会话仍需保留归因核对。
+	if task and task.pickupIssuedAt and outcome.reason~='rune_self_activation_confirmed' then
 		local record={};for key,value in pairs(task) do record[key]=value end
 		-- 只延长只读回执账本，不延长拾取动作、模式占用或安全边界。
 		record.receiptAuditUntil=DotaTime()+10
@@ -639,16 +556,35 @@ local function FinishRune(task,outcome)
 	and not Actions.Protected(bot,nil,true) and not bot:IsUsingAbility() and not J.HasQueuedAction(bot) then
 		bot:Action_ClearActions(false);Actions.Forget(bot)
 	end
+	-- 只取消仍由首轮任务发出的移动；已交给原生或技能的动作不清理。
+	if task and task.kind=='opening' and issued and issued.sequence==task.openingMoveSequence
+	and issued.kind=='move' and bot:GetActiveMode()==BOT_MODE_RUNE
+	and bot:GetCurrentActionType()==BOT_ACTION_TYPE_MOVE_TO and not Actions.Protected(bot,nil,true)
+	and not bot:IsUsingAbility() and not J.HasQueuedAction(bot) then
+		bot:Action_ClearActions(false);Actions.Forget(bot)
+	end
 	bot.THD_RunePickup=nil
 	if outcome.status=='COMPLETE' then
 		if task then runeRejected[RuneIdentity(task)]=nil end
 		LogRune('completed',task,outcome.reason,0);runeContinuation=nil
-		if task and task.kind=='wisdom' and outcome.reason=='wisdom_observed_empty' then
+		if task and task.kind=='wisdom' and (outcome.reason=='wisdom_observed_empty' or outcome.reason=='wisdom_batch_consumed') then
 			RestoreRuneState(task.snapshot);MarkWisdomRuneConsumed()
 		end
+	elseif suspend then
+		-- 未下单的同一可用普通符保留原有短暂恢复窗口，不刷新起始时间和进度。
+		runeContinuation={task=task,modeStart=runeModeStartTime,expiresAt=DotaTime()+ExecutionConfig.RUNE_RESUME_SECONDS}
+		LogRune('suspended',task,outcome.reason,task.score)
+	elseif task and task.kind=='opening' then
+		-- 首轮退出即结束，不写普通符重试/恢复账本。
+		LogRune('released',task,outcome.reason,0);runeContinuation=nil
 	else RejectRune(task,outcome.reason) end
-	if task and task.kind=='wisdom' then MapResources.Defer(bot,'wisdom',task.key,outcome.reason,8) end
+	-- 确认空点由批次记忆关闭；8秒只用于失败，不作为已消费任务的重新开放条件。
+	if task and task.kind=='wisdom' and outcome.reason~='wisdom_observed_empty' and outcome.reason~='wisdom_batch_consumed' then
+		MapResources.Defer(bot,'wisdom',task.key,outcome.reason,8,task)
+	end
 	Tasks.Release(bot,'rune',outcome.reason)
+	initializedRuneTask=nil
+	pendingRuneCandidate=nil
 	ClearActiveRuneTarget();ClearWisdomRuneMode()
 end
 local function PollLateRuneReceipts()
@@ -661,10 +597,16 @@ local function PollLateRuneReceipts()
 			and J.GetDistance(receipt.location,task.location)<=350
 		if confirmed then
 			claimedRuneReceiptSequence=receipt.sequence
+			task.openingLateTerminalApplied=OpeningRune.ConfirmLatePickup(bot,task)
 			LogRune('completed',task,'rune_self_activation_confirmed_late',0)
 			runeRejected[RuneIdentity(task)]=nil;table.remove(lateRuneReceipts,index)
 		elseif DotaTime()>=task.receiptAuditUntil then
-			LogRune('released',task,task.receiptAuditRelease=='pickup_receipt_pending' and 'pickup_unconfirmed' or 'pickup_receipt_audit_expired',0)
+			if task.receiptAuditRelease=='rune_absent_after_pickup' then
+				-- 空点任务已结束；核对到期只说明归属未知，不改记为领取失败。
+				LogRune('receipt_audit_expired',task,'rune_absent_without_self_receipt',0)
+			else
+				LogRune('released',task,task.receiptAuditRelease=='pickup_receipt_pending' and 'pickup_unconfirmed' or 'pickup_receipt_audit_expired',0)
+			end
 			table.remove(lateRuneReceipts,index)
 		end
 	end
@@ -684,7 +626,17 @@ local function NotePickup(task,event)
 			tostring(spawn and spawn.x),tostring(spawn and spawn.y),tostring(spawn and IsLocationVisible(spawn)),
 			tostring(bot:GetHealth()),tostring(bot:IsRooted()),tostring(bot:IsStunned()),tostring(bot:IsInvulnerable()),tostring(bot:IsUsingAbility()))
 		..string.format(' receipt_sequence=%s receipt_time=%s receipt_type=%s receipt_baseline=%s receipt_until=%s max_distance=%s',
-			tostring(receipt and receipt.sequence),tostring(receipt and receipt.time),tostring(receipt and receipt.runeType),tostring(task.pickupReceiptSequence),tostring(task.pickupReceiptUntil),tostring(task.pickupMaxDistance)))
+			tostring(receipt and receipt.sequence),tostring(receipt and receipt.time),tostring(receipt and receipt.runeType),tostring(task.pickupReceiptSequence),tostring(task.pickupReceiptUntil),tostring(task.pickupMaxDistance))
+		..string.format(' diagnostic_revision=%s kind=%s phase=%s river=%s request_at=%s request_age=%s order_sequence=%s order_age=%s active_mode=%s action_is_move=%s touch_attempted=%s z=%.1f spawn_z=%s receipt_age=%s',
+			OpeningRune.VERSION,tostring(task.kind),tostring(task.phase),tostring(task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2),
+			tostring(task.pickupIssuedAt),tostring(task.pickupIssuedAt and DotaTime()-task.pickupIssuedAt),
+			tostring(issued and issued.sequence),tostring(issued and DotaTime()-issued.at),tostring(bot:GetActiveMode()),
+			tostring(action==BOT_ACTION_TYPE_MOVE_TO),tostring(task.pickupTouchAttempted),position.z,tostring(spawn and spawn.z),
+			tostring(receipt and DotaTime()-receipt.time))
+		-- 固定7.38的0/1号API共用PowerupRune_1句柄；这只是静态路径说明，不代表已取得该实体。
+		..string.format(' caller_pid=%s caller_actor=%s caller_matches_bot=%s native_entity_route=%s api_return=void',
+			tostring(GetBot():GetPlayerID()),tostring(GetBot()):gsub('%s','_'),tostring(GetBot()==bot),
+			(task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2) and 'powerup_1_738' or 'bounty_slot_738'))
 end
 local function IssuePickup(task,retry)
 	local rejected=runeRejected[RuneIdentity(task)]
@@ -729,8 +681,24 @@ function GetDesire()
 	if confirmed and confirmed.status=='COMPLETE' then NotePickup(active,confirmed.reason);FinishRune(active,confirmed);return 0 end
 	local safe,safetyReason=RuneMissionSafe()
 	if not safe then
-		RejectRune(active,safetyReason)
-		Tasks.Release(bot,'rune',safetyReason);ClearActiveRuneTarget();ClearWisdomRuneMode();return 0
+		FinishRune(active,{status='INVALID',reason=safetyReason});return 0
+	end
+	if active and active.kind=='opening' then
+		local candidate,outcome=X.MakeOpeningCandidate(active,false)
+		if outcome then
+			FinishRune(candidate or active,outcome)
+			return 0
+		end
+		local pickup=PickupOutcome(active)
+		if pickup then
+			if pickup.status~='WAITING' then NotePickup(active,pickup.reason);FinishRune(active,pickup);return 0 end
+			return Tasks.Offer(bot,'rune',RUNE_FINISH_DESIRE,active)
+		end
+		if not CheckRuneProgress(active) then FinishRune(active,{status='INVALID',reason='opening_no_progress'});return 0 end
+		-- 评分快照建立后共享进度可能刚更新；报价不能把活动任务的进度回写成旧值。
+		for _,field in ipairs({'progressAt','bestDistance','valueProgressAt'}) do candidate[field]=active[field] end
+		LogRune('active',candidate,candidate.reason,candidate.score)
+		return Tasks.Offer(bot,'rune',candidate.score,candidate)
 	end
 	if active~=nil then
 		local valid,reason=ValidateRuneCandidate(active)
@@ -744,37 +712,46 @@ function GetDesire()
 		if pickup then
 			if pickup.status~='WAITING' then NotePickup(active,pickup.reason);FinishRune(active,pickup);return 0 end
 			LogRune('active',active,pickup.reason,active.score)
-			return Tasks.Offer(bot,'rune',math.max(active.score or 0,0.96),active)
+			return Tasks.Offer(bot,'rune',math.max(active.score or 0,RUNE_FINISH_DESIRE),active)
 		end
 		RestoreRuneState(active.snapshot)
-		if not Tasks.Check(bot,'rune',true) then
-			RejectRune(active,'task_invalid_or_no_progress')
+		if not CheckRuneProgress(active) then
 			if active.kind=='rune' then X.MarkRuneAbandoned(active.key) end
-			ClearActiveRuneTarget();ClearWisdomRuneMode();return 0
+			FinishRune(active,{status='INVALID',reason='task_invalid_or_no_progress'});return 0
 		end
 		if active.kind=='rune' or active.kind=='wisdom' then
 			-- 存活任务只复核当前符点、危险与进度，不在Think里重新寻找另一个符。
+			Tasks.ObserveValue(bot,'rune',active)
 			local score=GetActiveRuneDesire()
 			if score<=0 then
-				FinishRune(active,{status=activeRuneReason=='wisdom_observed_empty' and 'COMPLETE' or 'INVALID',reason=activeRuneReason});return 0
+				local consumed=activeRuneReason=='wisdom_observed_empty' or activeRuneReason=='wisdom_batch_consumed'
+				FinishRune(active,{status=consumed and 'COMPLETE' or 'INVALID',reason=activeRuneReason});return 0
 			end
-			Tasks.ObserveValue(bot,'rune',active)
+			local baseScore=score
 			score=Tasks.ProgressScore(bot,'rune',score)
+			if score==baseScore and active.valueProgressAt
+			and DotaTime()-active.valueProgressAt<=ExecutionConfig.PROGRESS_VALUE_SECONDS
+			and score>=0.2 and score<ExecutionConfig.PROGRESS_VALUE_CAP then
+				score=math.min(ExecutionConfig.PROGRESS_VALUE_CAP,score+ExecutionConfig.PROGRESS_VALUE_BONUS)
+			end
 			LogRune('active',active,activeRuneReason,score)
-			return Tasks.Offer(bot,'rune',score,RuneTask(CaptureRuneState()))
+			active.snapshot=CaptureRuneState()
+			return Tasks.Offer(bot,'rune',score,active)
 		end
 	end
-	local saved=active and CaptureRuneState() or nil
-	local interval=DotaTime()<0 and RUNE_DESIRE_EARLY_INTERVAL
+	local interval=OpeningRune.InWindow() and RUNE_DESIRE_EARLY_INTERVAL
 		or DotaTime()>RUNE_LATE_GAME_TIME and RUNE_DESIRE_LATE_INTERVAL or RUNE_DESIRE_MID_INTERVAL
 	local score=Utils.GetCachedModeDesire(bot,'rune',function()
-		local value=ComputeDesire()
-		pendingRuneSnapshot=CaptureRuneState()
+		-- 旧评分使用本地上下文作临时计算，候选只留快照，结束后恢复已提交状态。
+		local saved=CaptureRuneState()
+		ClearActiveRuneTarget();ClearWisdomRuneMode()
+		local value,candidate=ComputeDesire()
+		pendingRuneCandidate=value>0 and (candidate or RuneTask(CaptureRuneState())) or nil
+		RestoreRuneState(saved)
 		return value
 	end,interval)
-	if saved then RestoreRuneState(saved) end
-	if score<=0 or pendingRuneSnapshot==nil then Tasks.Release(bot,'rune','no_candidate');return 0 end
-	local candidate=RuneTask(pendingRuneSnapshot)
+	if score<=0 or pendingRuneCandidate==nil then Tasks.Release(bot,'rune','no_candidate');return 0 end
+	local candidate=pendingRuneCandidate
 	if candidate.kind=='wisdom' then
 		local observation=WisdomObservation(candidate.key)
 		if observation and observation.state=='unknown' then score=math.min(score,0.35) end
@@ -782,63 +759,108 @@ function GetDesire()
 	local valid,reason=ValidateRuneCandidate(candidate,true)
 	if not valid then
 		LogRune('admission_rejected',candidate,reason,0)
-		Tasks.Release(bot,'rune',reason);pendingRuneSnapshot=nil;return 0
+		Tasks.Release(bot,'rune',reason);pendingRuneCandidate=nil
+		if bot.THD_ModeDesireCache then bot.THD_ModeDesireCache.rune=nil end
+		return 0
 	end
 	local rejected=runeRejected[RuneIdentity(candidate)]
 	if rejected and DotaTime()<rejected.untilAt and ObservedRuneStatus(candidate)==rejected.status then
 		candidate.retryAt=rejected.untilAt;LogRune('admission_rejected',candidate,rejected.reason,0)
-		Tasks.Offer(bot,'rune',0,nil);return 0
+		Tasks.Offer(bot,'rune',0,nil);pendingRuneCandidate=nil
+		if bot.THD_ModeDesireCache then bot.THD_ModeDesireCache.rune=nil end
+		return 0
 	end
-	if runeContinuation and DotaTime()<runeContinuation.expiresAt and RuneIdentity(candidate)==RuneIdentity(runeContinuation.task)
-	and ObservedRuneStatus(candidate)==RUNE_STATUS_AVAILABLE then candidate.resume=runeContinuation end
-	-- 已到可领取普通符附近的短收尾不按远行机会成本降权。
-	local nearbyReady=candidate.kind=='rune' and candidate.location
-		and GetUnitToLocationDistance(bot,candidate.location)<=RUNE_PICKUP_DISTANCE
-		and GetRuneStatus(candidate.key)==RUNE_STATUS_AVAILABLE
-	return Tasks.Offer(bot,'rune',Tasks.OpportunityScore(bot,score,'rune_candidate',candidate.pickupIssuedAt~=nil or nearbyReady),candidate)
+	return Tasks.Offer(bot,'rune',score,candidate)
 end
 
-function OnStart()
-	Utils.NoteModeStart(bot,'rune')
-	local task=Tasks.Start(bot,'rune')
-	if task then
-		local valid,reason=ValidateRuneCandidate(task,true)
-		if not valid then FinishRune(task,{status='INVALID',reason=reason});return end
+local function InitializeRuneTask(task,entry)
+	if not task then FinishRune(nil,{status='INVALID',reason='no_committed_rune_task'});return false end
+	if task==initializedRuneTask then return true end
+	local valid,reason=ValidateRuneCandidate(task,true)
+	if not valid then FinishRune(task,{status='INVALID',reason=reason});return false end
+	if task.kind=='opening' then
+		local candidate,outcome=X.MakeOpeningCandidate(task,true)
+		if outcome then FinishRune(candidate or task,outcome);return false end
+		for key,value in pairs(candidate) do task[key]=value end
+		OpeningRune.Commit(bot,task)
 	end
-	if task then RestoreRuneState(task.snapshot) end
+	RestoreRuneState(task.snapshot)
+	task.runeSessionEntry=entry
 	local resume=task and task.resume
 	if resume and DotaTime()<resume.expiresAt and ObservedRuneStatus(task)==RUNE_STATUS_AVAILABLE then
 		-- 短暂让出模式后延续同一符点的进度与起始时间，不重置未知等待/停滞预算。
 		for _,field in ipairs({'startedAt','progressAt','bestDistance','health','runeSession','pickupIssuedAt','pickupDeadline',
 			'pickupReceiptUntil','pickupReceiptSequence','pickupRuneType','pickupRetried','pickupHealth','pickupTouchAttempted'}) do task[field]=resume.task[field] end
+		-- 已有阶段期限只继承，不用nil清掉本次候选新建的收尾期限。
+		for _,field in ipairs({'finishUntil','scoutUntil','waitUntil','valueProgressAt'}) do
+			if resume.task[field]~=nil then task[field]=resume.task[field] end
+		end
 		runeModeStartTime=resume.modeStart
+		local resumedValid,resumedReason=ValidateRuneCandidate(task)
+		if not resumedValid then FinishRune(task,{status='INVALID',reason=resumedReason});return false end
 		LogRune('resumed',task,'same_available_rune',task.score)
 	else
 		runeModeStartTime=DotaTime();runeSession=runeSession+1
 		if task then task.runeSession=runeSession;LogRune('acquired',task,'new_candidate',task.score) end
 	end
 	runeContinuation=nil
+	initializedRuneTask=task
+	return true
+end
+
+function OnStart()
+	Utils.NoteModeStart(bot,'rune')
+	local task=Tasks.Start(bot,'rune')
+	InitializeRuneTask(task,'mode_start')
+	OpeningTrace.Lifecycle(bot,task,'mode_start')
 end
 
 function OnEnd()
-	bot.THD_RunePickup=nil
 	local task=Tasks.Active(bot,'rune')
+	OpeningTrace.Lifecycle(bot,task,'mode_end')
 	local pickup=PickupOutcome(task)
-	if pickup and pickup.status~='WAITING' then FinishRune(task,pickup);task=nil end
-	if task and not task.pickupIssuedAt and task.kind=='rune' and bot:IsAlive() and ObservedRuneStatus(task)==RUNE_STATUS_AVAILABLE
-	and not J.Retreat.ShouldYield(bot,J.Retreat.HIGH) then
-		runeContinuation={task=task,modeStart=runeModeStartTime,expiresAt=DotaTime()+ExecutionConfig.RUNE_RESUME_SECONDS}
-		LogRune('suspended',task,'mode_end',task.score)
-	elseif task then RejectRune(task,'mode_end_unavailable') end
-	Tasks.Release(bot,'rune','mode_end')
+	if pickup and pickup.status~='WAITING' then
+		FinishRune(task,pickup)
+	else
+		local suspend=task and not task.pickupIssuedAt and task.kind=='rune' and bot:IsAlive()
+			and ObservedRuneStatus(task)==RUNE_STATUS_AVAILABLE and not J.Retreat.ShouldYield(bot,J.Retreat.HIGH)
+		-- 等待拾取时被切出也完整收尾，旧拾取与迟到回执不再脱离任务清理。
+		FinishRune(task,{status='INVALID',reason=(suspend or not task) and 'mode_end' or 'mode_end_unavailable'},suspend)
+	end
 	runeModeStartTime=-9999
-	pendingRuneSnapshot=nil
-	ClearActiveRuneTarget();ClearWisdomRuneMode()
+end
+
+function X.ExecuteOpeningRune(task)
+	if task.phase=='take' and task.openingRole=='picker' and task.finishUntil
+	and X.CanFinishRune(task.key,GetUnitToLocationDistance(bot,task.location)) then
+		if DotaTime()<task.finishUntil then IssuePickup(task,false) end
+		return
+	end
+	if bot:IsRooted() then OpeningTrace.Gate(bot,'rooted');task.openingWait='protected_or_unavailable';return end
+	if GetUnitToLocationDistance(bot,task.location)<=OpeningRoute.ArrivalRadius(task) then OpeningTrace.Gate(bot,'at_goal');return end
+	local towers=TowerSafety.Observe(bot,'rune_opening')
+	if not towers.available then SetRuneOutcome('INVALID','opening_tower_observation_missing');return end
+	local point,reason=OpeningRoute.Next(bot,task,towers.towers)
+	if not point then
+		if reason~='arrived' then SetRuneOutcome('INVALID',reason) end
+		return
+	end
+	-- 恢复旧版目标移动，保留共享施法/避险入口；不把原生绕行切成手工道路小步。
+	local feedback={}
+	local moved=RuneMove(bot,'rune_opening_'..task.phase,point,0.5,nil,false,feedback)
+	OpeningTrace.Move(bot,task,feedback)
+	if not moved then
+		SetRuneOutcome('INVALID','opening_move_rejected');return
+	end
+	local issued=bot.THD_LastIssuedAction
+	if issued and issued.kind=='move' then task.openingMoveSequence=issued.sequence end
+	OpeningRoute.NoteMove(bot,task,feedback)
 end
 
 local function ExecuteRuneTask(task)
-	if J.CanNotUseAction(bot) then return end
-    if not Timer.ShouldRunBotTask(bot, 'rune_think', 0.25, 0.04) then return end
+	if task.kind=='opening' then OpeningTrace.Enter(bot,task,'execute') end
+	if J.CanNotUseAction(bot) then OpeningTrace.Gate(bot,'can_not_use_action');return end
+    if not Timer.ShouldRunBotTask(bot, 'rune_think', 0.25, 0.04) then OpeningTrace.Gate(bot,'rune_think_interval');return end
 	if task.kind=='fountain' then
 		-- 出泉任务不落入普通符分支；固定目的地和6秒期限，只重选安全局部路点。
 		if bot:DistanceFromFountain()>=100 or not bot:IsInvulnerable() then SetRuneOutcome('COMPLETE','fountain_exit_complete');return end
@@ -861,6 +883,7 @@ local function ExecuteRuneTask(task)
 	or bot:GetCurrentActionType() == BOT_ACTION_TYPE_PICK_UP_RUNE
 	or (GetGameState() ~= GAME_STATE_PRE_GAME and GetGameState() ~= GAME_STATE_GAME_IN_PROGRESS)
 	then
+        OpeningTrace.Gate(bot,'action_or_game_state')
         return
     end
 
@@ -870,45 +893,11 @@ local function ExecuteRuneTask(task)
 		ClearWisdomRuneMode()
 		return
 	end
+	if task.kind=='opening' then return X.ExecuteOpeningRune(task) end
 
 	if wisdomRuneInfo[3] then
 		return PickWisdomRune(task)
 	end
-
-    if DotaTime() < 0 then
-        if DotaTime() < -25 then
-            local vGoOutLocation = X.GetGoOutLocation()
-
-            if GetUnitToLocationDistance(bot, vGoOutLocation) > 500 then
-                RuneMove(bot, "rune_pre_go_out", vGoOutLocation, 0.5)
-                return
-            end
-
-            J.ClearActionsThrottled(bot, 'rune_pre_go_out_clear', false, 1.0)
-            return
-        end
-
-        if GetTeam() == TEAM_RADIANT
-		then
-			if bot:GetAssignedLane() == LANE_BOT
-			then
-				RuneMove(bot, "rune_pre_bounty_2", J.GetStableRandomLocation(bot, 'rune_pre_bounty_2', GetRuneSpawnLocation(RUNE_BOUNTY_2), 30, 60, 1.0), 0.5)
-				return
-            else
-                RuneMove(bot, "rune_pre_power_1", J.GetStableRandomLocation(bot, 'rune_pre_power_1', GetRuneSpawnLocation(RUNE_POWERUP_1), 30, 60, 1.0), 0.5)
-				return
-			end
-		else
-			if bot:GetAssignedLane() == LANE_TOP
-			then
-				RuneMove(bot, "rune_pre_bounty_1", J.GetStableRandomLocation(bot, 'rune_pre_bounty_1', GetRuneSpawnLocation(RUNE_BOUNTY_1), 30, 60, 1.0), 0.5)
-				return
-            else
-                RuneMove(bot, "rune_pre_power_2", J.GetStableRandomLocation(bot, 'rune_pre_power_2', GetRuneSpawnLocation(RUNE_POWERUP_2), 30, 60, 1.0), 0.5)
-				return
-			end
-		end
-    end
 
     local botAttackRange = bot:GetAttackRange() + 550
     if botAttackRange > 1400 then botAttackRange = 1400 end
@@ -949,20 +938,17 @@ local function ExecuteRuneTask(task)
 	end
 
 	if nRuneStatus == RUNE_STATUS_AVAILABLE then
+		-- 缓存报价到实际下单之间仍可能出现敌人，最后一步也必须复核危险。
+		if X.ShouldAbortRune(ClosestRune,closestRuneLoc,ClosestDistance) then
+			SetRuneOutcome('INVALID','rune_enemy_intercept');X.MarkRuneAbandoned(ClosestRune)
+			ClearActiveRuneTarget();J.ClearActionsThrottled(bot,'rune_abort_enemy',false,0.2);return
+		end
 		if ClosestDistance <= RUNE_PICKUP_DISTANCE then
 			IssuePickup(task,false)
 			return
 		end
 
 		if ClosestDistance > RUNE_PICKUP_DISTANCE then
-			if X.ShouldAbortRune(ClosestRune, closestRuneLoc, ClosestDistance) then
-				SetRuneOutcome('INVALID','rune_enemy_intercept')
-				X.MarkRuneAbandoned(ClosestRune)
-				ClearActiveRuneTarget()
-				J.ClearActionsThrottled(bot, 'rune_abort_enemy', false, 0.2)
-				return
-			end
-
 			if J.IsValidHero(nEnemyHeroes[1])
             and J.GetHP(bot) > 0.65
             and J.GetHP(nEnemyHeroes[1]) < 0.45
@@ -1001,12 +987,18 @@ local function ExecuteRuneTask(task)
 function PickWisdomRune(task)
 	local observation=task and WisdomObservation(task.key)
 	if not observation then SetRuneOutcome('INVALID','wisdom_observation_unavailable');return 0 end
+	if observation.identity~=task.resourceIdentity then SetRuneOutcome('INVALID','wisdom_observation_unavailable');return 0 end
+	if task.resourceBatch~=MapResources.WisdomBatch() then SetRuneOutcome('INVALID','wisdom_batch_changed');return 0 end
 	if observation.state=='empty' then
 		MapResources.Log(bot,observation,'consumed','site_observed_empty')
 		SetRuneOutcome('COMPLETE','wisdom_observed_empty');return 0
 	end
+	if MapResources.WisdomConsumed(bot,task.key,observation,task.resourceBatch) then
+		MapResources.Log(bot,observation,'consumed','wisdom_batch_consumed')
+		SetRuneOutcome('COMPLETE','wisdom_batch_consumed');return 0
+	end
 	local wisdomLoc=observation.location
-	if X.ShouldAbortWisdomRune(wisdomLoc) then
+	if X.ShouldAbortWisdomRune(wisdomLoc,observation) then
 		SetRuneOutcome('INVALID','wisdom_enemy_intercept');MarkWisdomRuneAbandoned()
 		J.ClearActionsThrottled(bot,'rune_wisdom_abort_enemy',false,0.2);return 0
 	end
@@ -1119,19 +1111,22 @@ function X.IsRuneAbandoned(nRune)
 		and bot.runeAbandonedUntil[nRune] > DotaTime()
 end
 
-function X.ShouldAbortRune(nRune, runeLoc, runeDistance)
+function X.ShouldAbortRune(nRune, runeLoc, runeDistance,context)
 	if nRune == nil or nRune == -1 or runeLoc == nil then return true end
 	if runeDistance == nil then runeDistance = GetUnitToLocationDistance(bot, runeLoc) end
-	if runeDistance <= RUNE_PICKUP_DISTANCE then return false end
-
-	local nEnemyHeroes = J.GetEnemiesNearLoc(bot:GetLocation(), X.GetRuneAbortRadius(nRune))
+	local nEnemyHeroes=X.RuneEnemiesNear(bot:GetLocation(),X.GetRuneAbortRadius(nRune),context)
+	-- 贴点可短暂收尾，但正在受击或被追打时仍必须让出。
+	if runeDistance<=RUNE_PICKUP_DISTANCE then
+		return bot:WasRecentlyDamagedByAnyHero(2.0) or bot:WasRecentlyDamagedByTower(2.0)
+			or #nEnemyHeroes>=2 or X.IsIBecameTheTarget(nEnemyHeroes)
+	end
 	if #nEnemyHeroes >= 2 then
 		return true
 	end
 
 	if not X.IsBountyRune(nRune) then
 		-- 河道符靠近中路线，单个可见线上敌人不应直接阻止 bot 拿符。
-		local nEnemyHeroesNearRune = J.GetEnemiesNearLoc(runeLoc, RUNE_POWER_ENEMY_NEAR_RUNE_RADIUS)
+		local nEnemyHeroesNearRune = X.RuneEnemiesNear(runeLoc,RUNE_POWER_ENEMY_NEAR_RUNE_RADIUS,context)
 		if J.IsValidHero(nEnemyHeroesNearRune[1])
 		and GetUnitToLocationDistance(nEnemyHeroesNearRune[1], runeLoc) + 150 < runeDistance
 		then
@@ -1203,11 +1198,11 @@ function X.IsWisdomRuneAbandoned(runeSpot)
 		and bot.wisdomAbandoned[timeInMin][runeSpot] == true
 end
 
-function X.ShouldAbortWisdomRune(vWisdomLoc)
+function X.ShouldAbortWisdomRune(vWisdomLoc,observation,context)
 	if vWisdomLoc == nil then return true end
 
 	local distance = GetUnitToLocationDistance(bot, vWisdomLoc)
-	local nEnemyHeroes = J.GetEnemiesNearLoc(bot:GetLocation(), WISDOM_RUNE_ENEMY_ABORT_RADIUS)
+	local nEnemyHeroes=X.RuneEnemiesNear(bot:GetLocation(),WISDOM_RUNE_ENEMY_ABORT_RADIUS,context)
 
 	if #nEnemyHeroes >= 2 then
 		return true
@@ -1217,7 +1212,7 @@ function X.ShouldAbortWisdomRune(vWisdomLoc)
 		return true
 	end
 
-	local observation=wisdomRuneInfo[2] and WisdomObservation(wisdomRuneInfo[2])
+	observation=observation or (wisdomRuneInfo[2] and WisdomObservation(wisdomRuneInfo[2]))
 	if distance > (observation and observation.radius or WISDOM_RUNE_PICKUP_RADIUS)
 	and bot:WasRecentlyDamagedByAnyHero(4.0)
 	then
@@ -1246,99 +1241,160 @@ function X.IsUnitAroundLocation(vLoc, nRadius)
 	return false
 end
 
-function X.GetBotClosestRune()
-    local cDist = 100000
-	local cRune = -1
-
-	for _, rune in pairs(nRuneList) do
-		local rLoc = GetRuneSpawnLocation(rune)
-
-        if X.IsTheClosestOne(rLoc, rune)
-		and not X.IsMissing(rune)
-		and not X.IsRuneAbandoned(rune)
-        then
-            local dist = GetUnitToLocationDistance(bot, rLoc)
-            if dist < cDist then
-                cDist = dist
-                cRune = rune
-            end
-        end
+function X.RuneEnemiesNear(location,radius,context)
+	if not context then return J.GetEnemiesNearLoc(location,radius) end
+	local enemies={}
+	for _,enemy in ipairs(context.enemies) do
+		if GetUnitToLocationDistance(enemy,location)<=radius then enemies[#enemies+1]=enemy end
 	end
-
-	return cRune, cDist
+	return enemies
 end
 
-function X.GetBestRuneForThink()
-	local availableRune = -1
-	local availableDistance = math.huge
-	local fallbackRune = -1
-	local fallbackDistance = math.huge
-
-	for _, rune in pairs(nRuneList) do
-		local rLoc = GetRuneSpawnLocation(rune)
-		if rLoc ~= nil
-		and X.IsTheClosestOne(rLoc, rune)
-		and not X.IsRuneAbandoned(rune)
-		then
-			local dist = GetUnitToLocationDistance(bot, rLoc)
-			local status = GetRuneStatus(rune)
-			if status == RUNE_STATUS_AVAILABLE
-			and dist < availableDistance
-			then
-				availableRune = rune
-				availableDistance = dist
-			elseif status ~= RUNE_STATUS_MISSING
-			and not IsRecentlyPickedRuneLocation(rLoc)
-			and dist < fallbackDistance
-			then
-				fallbackRune = rune
-				fallbackDistance = dist
+function X.GetRuneTeamPreference(location)
+	local closest,bestDistance,bestID=bot,GetUnitToLocationDistance(bot,location),bot:GetPlayerID()
+	for index=1,#GetTeamPlayers(GetTeam()) do
+		local member=GetTeamMember(index)
+		if member and member:IsAlive() then
+			local distance,id=GetUnitToLocationDistance(member,location),member:GetPlayerID()
+			if distance<bestDistance or (distance==bestDistance and id<bestID) then
+				closest,bestDistance,bestID=member,distance,id
 			end
 		end
 	end
-
-	if availableRune ~= -1
-	and (availableDistance <= RUNE_CHAIN_PICKUP_DISTANCE or fallbackRune == -1)
-	then
-		return availableRune, availableDistance
-	end
-
-	if fallbackRune ~= -1 then
-		return fallbackRune, fallbackDistance
-	end
-
-	return availableRune, availableDistance
+	-- 最近队友只是偏好；不猜测其意图、不写跨Bot预订，同距按PlayerID稳定排序。
+	return closest==bot and 1 or RUNE_TEAM_OTHER_SCALE
 end
 
-function X.IsTheClosestOne(vLocation, nRuneLoc)
-    local minDist = GetUnitToLocationDistance(bot, vLocation)
-	local closest = bot
-	local nRuneType = GetRuneType(nRuneLoc)
+function X.CanStartRuneFinish()
+	return not J.CanNotUseAction(bot) and J.GetHP(bot)>=0.55 and not J.IsRoshanCommitmentActive(bot)
+		and not bot:WasRecentlyDamagedByAnyHero(2.0) and not bot:WasRecentlyDamagedByTower(2.0)
+end
 
-	if (J.IsMidGame() or J.IsLateGame()) and nRuneType == RUNE_DOUBLEDAMAGE
-	and GetUnitToLocationDistance(bot, vLocation) <= 3500
-	then
-		return true
-	end
+function X.CanFinishRune(rune,distance)
+	if distance>RUNE_PICKUP_DISTANCE or GetRuneStatus(rune)~=RUNE_STATUS_AVAILABLE or not X.CanStartRuneFinish() then return false end
+	local location=GetRuneSpawnLocation(rune)
+	local towers=TowerSafety.Observe(bot,'rune_finish')
+	return location~=nil and towers.available==true
+		and not X.ShouldAbortRune(rune,location,distance)
+		and Geometry.ValidateMovementSegment(bot:GetLocation(),location,towers.towers,96)
+		and Geometry.ValidateLocalTerrainSegment(bot:GetLocation(),location,true)
+end
 
-	if nRuneType == RUNE_ARCANE
-	and GetUnitToLocationDistance(bot, vLocation) <= 3500
-	then
-		return true
-	end
-
-    for i = 1, #GetTeamPlayers( GetTeam() ) do
-        local member = GetTeamMember(i)
-        if member ~= nil and member:IsAlive() then
-			local dist = GetUnitToLocationDistance(member, vLocation)
-			if dist < minDist then
-				minDist = dist
-				closest = member
+function X.GetRuneBaseDesire(rune,distance,status,runeType)
+	local now=DotaTime();local currentMinute=math.floor(now/60);local currentSecond=now%60
+	if now>30*60 and distance>RUNE_VERY_LATE_NEAR_DISTANCE
+	or now>RUNE_LATE_GAME_TIME and distance>RUNE_LATE_NEAR_DISTANCE then return 0 end
+	if X.IsBountyRune(rune) then
+		if status==RUNE_STATUS_AVAILABLE then
+			if now>2*60 and now<20*60 then
+				if J.IsInLaningPhase() then return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH,distance,RUNE_BOUNTY_MAX_DIST,0.82) end
+				return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,RUNE_BOUNTY_MAX_DIST,0.78,RUNE_BOUNTY_NON_LANING_SCALE,0.45)
 			end
-        end
-    end
+			return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH,distance,RUNE_BOUNTY_MAX_DIST,0.82,RUNE_BOUNTY_NON_LANING_SCALE,0.45)
+		elseif status==RUNE_STATUS_UNKNOWN and now>2*60+50
+		and (currentMinute%3==0 or (currentMinute%3==2 and currentSecond>45)) then
+			if now>2*60 and now<20*60 then
+				if J.IsInLaningPhase() then return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,RUNE_BOUNTY_MAX_DIST,0.78) end
+				return X.GetScaledDesire(BOT_MODE_DESIRE_LOW,distance,RUNE_BOUNTY_MAX_DIST,0.72,RUNE_BOUNTY_NON_LANING_SCALE,0.45)
+			end
+			return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH,distance,RUNE_BOUNTY_MAX_DIST,0.82,RUNE_BOUNTY_NON_LANING_SCALE,0.45)
+		elseif status==RUNE_STATUS_MISSING and now>2*60 and currentMinute%3==2 and currentSecond>52 then
+			return X.GetScaledDesire(now<20*60 and BOT_MODE_DESIRE_LOW or BOT_MODE_DESIRE_MODERATE,distance,
+				RUNE_BOUNTY_MAX_DIST,now<20*60 and 0.70 or 0.76,RUNE_BOUNTY_NON_LANING_SCALE,0.45)
+		end
+	elseif status==RUNE_STATUS_AVAILABLE then
+		if runeType==RUNE_WATER then
+			if J.GetHP(bot)<0.6 or J.GetMP(bot)<0.5 then return X.GetScaledDesire(BOT_MODE_DESIRE_HIGH,distance,3200) end
+			return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,MAX_DIST)
+		end
+		return X.GetScaledDesire(X.IsPowerRune(rune) and BOT_MODE_DESIRE_HIGH or BOT_MODE_DESIRE_MODERATE,distance,
+			MAX_DIST*(X.IsPowerRune(rune) and RUNE_POWER_MAX_DIST_MULTIPLIER or 2.5),X.IsPowerRune(rune) and 0.85 or nil,
+			X.IsPowerRune(rune) and RUNE_POWER_NON_LANING_SCALE or nil,X.IsPowerRune(rune) and 0.55 or nil)
+	elseif status==RUNE_STATUS_UNKNOWN and now>113 then
+		if now<=5*60 then return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,MAX_DIST) end
+		return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,MAX_DIST*(X.IsPowerRune(rune) and RUNE_POWER_MAX_DIST_MULTIPLIER or 2.5),
+			X.IsPowerRune(rune) and 0.78 or nil,X.IsPowerRune(rune) and RUNE_POWER_NON_LANING_SCALE or nil,X.IsPowerRune(rune) and 0.55 or nil)
+	elseif status==RUNE_STATUS_MISSING and now>60 and currentMinute%2==1 and currentSecond>53 then
+		return X.GetScaledDesire(BOT_MODE_DESIRE_MODERATE,distance,MAX_DIST)
+	end
+	return 0
+end
 
-	return closest == bot
+function X.GetRuneValue(rune,distance,status,runeType,teamScale)
+	local score=X.GetRuneBaseDesire(rune,distance,status,runeType)
+	local phase=status==RUNE_STATUS_AVAILABLE and 'approach' or (status==RUNE_STATUS_UNKNOWN and 'scout' or 'spawn_wait')
+	if score<=0 then return 0,phase end
+	if status==RUNE_STATUS_AVAILABLE and X.CanFinishRune(rune,distance) then
+		score=math.max(score,RUNE_FINISH_DESIRE);phase='pickup_ready'
+	elseif status~=RUNE_STATUS_AVAILABLE then score=math.min(score,RUNE_SCOUT_DESIRE_CAP) end
+	return score*teamScale,phase
+end
+
+function X.GetWisdomValue(observation,teamScale)
+	local distance=GetUnitToLocationDistance(bot,observation.location)
+	if distance>WISDOM_RUNE_BACKUP_DISTANCE or bot:GetLevel()>=30 then return 0,'approach' end
+	local score=X.GetWisdomDesire(observation.location)
+	local phase=observation.state=='ready' and 'approach' or 'scout'
+	if score<=0 then return 0,phase end
+	if observation.state=='unknown' then score=math.min(score,RUNE_SCOUT_DESIRE_CAP)
+	elseif observation.state=='ready' and distance<=math.max(64,observation.radius-32) and X.CanStartRuneFinish() then
+		score=math.max(score,RUNE_FINISH_DESIRE);phase='claim_ready'
+	end
+	return score*teamScale,phase
+end
+
+function X.PrepareRuneCandidate(candidate)
+	local valid=ValidateRuneCandidate(candidate,true)
+	if not valid then return nil end
+	local rejected=runeRejected[RuneIdentity(candidate)]
+	if rejected and DotaTime()<rejected.untilAt and ObservedRuneStatus(candidate)==rejected.status then return nil end
+	local score=candidate.baseScore
+	if runeContinuation and DotaTime()<runeContinuation.expiresAt and candidate.kind=='rune'
+	and RuneIdentity(candidate)==RuneIdentity(runeContinuation.task) and ObservedRuneStatus(candidate)==RUNE_STATUS_AVAILABLE then
+		if candidate.phase=='pickup_ready' and runeContinuation.task.finishUntil
+		and DotaTime()>=runeContinuation.task.finishUntil then return nil end
+		candidate.resume=runeContinuation
+		-- 恢复只保留真实进展的短收益，不重新授予固定高分，也不延长原任务预算。
+		local at=runeContinuation.task.valueProgressAt
+		if at and DotaTime()-at<=ExecutionConfig.PROGRESS_VALUE_SECONDS and score>=0.2 and score<ExecutionConfig.PROGRESS_VALUE_CAP then
+			score=math.min(ExecutionConfig.PROGRESS_VALUE_CAP,score+ExecutionConfig.PROGRESS_VALUE_BONUS)
+		end
+	end
+	candidate.score=Tasks.OpportunityScore(bot,score,'rune_candidate',candidate.phase=='pickup_ready' or candidate.phase=='claim_ready')
+	return candidate.score>0 and candidate or nil
+end
+
+function X.GetRuneCandidate(rune,context,idleState)
+	local location=GetRuneSpawnLocation(rune)
+	if not location or X.IsRuneAbandoned(rune) then return nil end
+	local distance,status=GetUnitToLocationDistance(bot,location),GetRuneStatus(rune)
+	if status~=RUNE_STATUS_AVAILABLE and IsRecentlyPickedRuneLocation(location) then return nil end
+	local scale=X.GetRuneTeamPreference(location)
+	local score,phase=X.GetRuneValue(rune,distance,status,GetRuneType(rune),scale)
+	if score<=0 then return nil end
+	if X.ShouldAbortRune(rune,location,distance,context) or X.IsEnemyPickRune(rune,context) then X.MarkRuneAbandoned(rune);return nil end
+	local idle=nil
+	if idleState=='local' then
+		if not IdleRuneSafe(rune) then return nil end
+		idle={rune=rune,expiresAt=DotaTime()+6,progressAt=DotaTime(),bestDistance=distance,nextSafetyAt=DotaTime()+0.5}
+		score,phase=0.28*scale,'idle'
+	elseif idleState=='owned' and phase~='pickup_ready' then return nil end
+	local candidate=RuneTask({rune=rune,distance=distance,status=status,wisdom={0,nil,false},idle=idle,wisdomEnter=-9999,minute=0})
+	candidate.phase,candidate.baseScore,candidate.teamScale=phase,score,scale
+	candidate.distance=distance;candidate.reason='rune_'..phase
+	if phase=='pickup_ready' then candidate.finishUntil=DotaTime()+RUNE_FINISH_SECONDS end
+	if status==RUNE_STATUS_UNKNOWN then candidate.scoutUntil=DotaTime()+RUNE_ACTIVE_STICKY_SECONDS end
+	if status==RUNE_STATUS_MISSING then
+		local interval=X.IsBountyRune(rune) and 180 or 120
+		candidate.waitUntil=(math.floor(DotaTime()/interval)+1)*interval+1.5
+	end
+	return X.PrepareRuneCandidate(candidate)
+end
+
+function X.CanVisitWisdomSpot(spot)
+	if spot==(GetTeam()==TEAM_RADIANT and 1 or 2) then return true end
+	local tower=GetTower(GetOpposingTeam(),GetTeam()==TEAM_RADIANT and TOWER_BOT_1 or TOWER_TOP_1)
+	return tower==nil
 end
 
 function X.IsPowerRune(nRuneLoc)
@@ -1358,17 +1414,8 @@ function X.IsPowerRune(nRuneLoc)
 	return false
 end
 
-function X.IsMissing(nRune)
-    nRuneStatus = GetRuneStatus(nRune)
-	if second < 52 and nRuneStatus == RUNE_STATUS_MISSING then
-		return true
-	end
-
-    return false
-end
-
-function X.IsEnemyPickRune(nRune)
-	local nEnemyHeroes = J.GetEnemiesNearLoc(bot:GetLocation(), 1600)
+function X.IsEnemyPickRune(nRune,context)
+	local nEnemyHeroes=X.RuneEnemiesNear(bot:GetLocation(),1600,context)
 	local vRuneLocation = GetRuneSpawnLocation(nRune)
 
 	if GetUnitToLocationDistance(bot, vRuneLocation) < 600 then return false end
@@ -1391,6 +1438,8 @@ function X.IsEnemyPickRune(nRune)
 end
 
 function X.GetScaledDesire(nBase, nCurrDist, nMaxDist, nCap, nNonLaningScale, nFarScale)
+	-- 最大路程是本次候选的准入边界，不能越界后仍保留基础欲望。
+	if nCurrDist>nMaxDist then return 0 end
 	if nCap == nil then nCap = 0.65 end
 	if nNonLaningScale == nil then nNonLaningScale = 0.3 end
 	if nFarScale == nil then nFarScale = 0.2 end
@@ -1411,19 +1460,6 @@ function X.GetScaledDesire(nBase, nCurrDist, nMaxDist, nCap, nNonLaningScale, nF
 	end
 
 	return RemapValClamped(J.GetHP(bot), 0.3, 0.8, desire * 0.3, desire)
-end
-
-function X.GetGoOutLocation()
-	local nLane = bot:GetAssignedLane()
-	local vLocation = J.Site.GetXUnitsTowardsLocation(GetTower(GetTeam(),TOWER_MID_2),GetTower(GetTeam(),TOWER_MID_1):GetLocation(),300)
-
-	if nLane == LANE_BOT then
-		vLocation = J.Site.GetXUnitsTowardsLocation(GetTower(GetTeam(),TOWER_BOT_2),GetTower(GetTeam(),TOWER_BOT_1):GetLocation(),300)
-	elseif nLane == LANE_TOP then
-		vLocation = J.Site.GetXUnitsTowardsLocation(GetTower(GetTeam(),TOWER_TOP_2),GetTower(GetTeam(),TOWER_TOP_1):GetLocation(),300)
-	end
-
-	return vLocation
 end
 
 function X.UpdateWisdom()
@@ -1458,38 +1494,15 @@ function X.UpdateWisdom()
 end
 
 function X.GetMulTime()
-	local currTime = math.floor(DotaTime() / 60)
-	local currWisdomTime = math.floor(currTime / 7) * 7
+	local currWisdomTime = MapResources.WisdomBatch()
 	if currWisdomTime >= 7 and currWisdomTime > lastMin then
 		lastMin = currWisdomTime
 	end
 	return lastMin
 end
 
-function X.GetWisdomAlly(vLoc)
-	local target = nil
-	local score = math.huge
-	for i = 1, #GetTeamPlayers( GetTeam() ) do
-		local member = GetTeamMember(i)
-		if member ~= nil and member:IsAlive() then
-			local dist = GetUnitToLocationDistance(member, vLoc)
-			if dist < score then
-				target = member
-				score = dist
-			end
-		end
-	end
-
-	return target
-end
-
 function X.ShouldTryWisdomRune(vLoc)
-	if bot == X.GetWisdomAlly(vLoc) then
-		return true
-	end
-
-	return GetUnitToLocationDistance(bot, vLoc) <= WISDOM_RUNE_BACKUP_DISTANCE
-		and X.IsSuitableToPickRune()
+	return GetUnitToLocationDistance(bot,vLoc)<=WISDOM_RUNE_BACKUP_DISTANCE and X.IsSuitableToPickRune()
 end
 
 function X.GetWisdomDesire(vWisdomLoc)
@@ -1517,41 +1530,25 @@ function X.GetWisdomDesire(vWisdomLoc)
 	return nDesire
 end
 
-function X.GetWisdomRuneSpot()
-	if GetTeam() == TEAM_RADIANT then
-		local dist1 = GetUnitToLocationDistance(bot, radiantWRLocation)
-		local dist2 = GetUnitToLocationDistance(bot, direWRLocation)
-		if dist1 < dist2 then
-			return 1
-		else
-			local tier_1_tower = GetTower(GetOpposingTeam(), TOWER_BOT_1)
-			if tier_1_tower == nil then
-				return 2
-			end
-		end
-
-		return 1
-	elseif GetTeam() == TEAM_DIRE then
-		local dist1 = GetUnitToLocationDistance(bot, radiantWRLocation)
-		local dist2 = GetUnitToLocationDistance(bot, direWRLocation)
-		if dist1 > dist2 then
-			return 2
-		else
-			local tier_1_tower = GetTower(GetOpposingTeam(), TOWER_TOP_1)
-			if tier_1_tower == nil then
-				return 1
-			end
-		end
-
-		return 2
-	end
-
-	return nil
-end
-
 function Think()
+	OpeningTrace.Enter(bot,Tasks.Active(bot,'rune'),'think')
 	local task=Tasks.Commit(bot,'rune')
-	if not task then return end
+	if not task then OpeningTrace.Gate(bot,'no_committed_task');return end
+	-- 引擎保留Rune模式时也会重新接任务，不能依赖OnStart完成会话与开局种子的初始化。
+	if not InitializeRuneTask(task,'same_mode') then OpeningTrace.Gate(bot,'initialization_rejected');return end
+	if task.kind=='opening' then
+		if not Timer.ShouldRunBotTask(bot,'opening_rune_observe',0.25,0.04) then OpeningTrace.Gate(bot,'opening_observe_interval');return end
+		local candidate,outcome=X.MakeOpeningCandidate(task,true)
+		if outcome then
+			FinishRune(candidate or task,outcome);return
+		else
+			local previousPhase=task.openingCommittedPhase or task.phase
+			for key,value in pairs(candidate) do task[key]=value end
+			OpeningRune.Commit(bot,task)
+			task.openingCommittedPhase=task.phase
+			if previousPhase~=task.phase then LogRune('phase_changed',task,task.reason,task.score) end
+		end
+	end
 	local valid,reason=ValidateRuneCandidate(task)
 	if not valid then FinishRune(task,{status='INVALID',reason=reason});return end
 	local safe,safetyReason=RuneMissionSafe()
@@ -1580,7 +1577,9 @@ function Think()
 		end
 		return
 	end
-	if not Tasks.Check(bot,'rune',true) then RejectRune(task,'task_invalid_or_no_progress');ClearActiveRuneTarget();ClearWisdomRuneMode();return end
+	if not CheckRuneProgress(task) then
+		FinishRune(task,{status='INVALID',reason=task.kind=='opening' and 'opening_no_progress' or 'task_invalid_or_no_progress'});return
+	end
 	RestoreRuneState(task.snapshot)
 	runeExecutionOutcome=nil
 	ExecuteRuneTask(task)
@@ -1595,3 +1594,10 @@ GetDesire = Actions.GuardDesire(bot,BOT_MODE_RUNE,GetDesire)
 
 -- 仅观察本模式自然返回值，不参与模式选择。
 GetDesire = CandidateDebug.Wrap('rune', GetDesire)
+
+-- 入口计数放在保护包装外，才能区分“只报价未进Think”和“Think内被动作门槛拦截”。
+local openingDesire=GetDesire
+GetDesire=function()
+	if ExecutionConfig.DEBUG and DotaTime()<=OpeningRune.DEADLINE then OpeningTrace.Desire(bot,Tasks.Active(bot,'rune')) end
+	return openingDesire()
+end

@@ -1,3 +1,4 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
@@ -17,20 +18,20 @@ function MyItemUsageThink()
 
 	if ( item_horse_red~=nil and item_horse_red:IsFullyCastable() )
 	then
-		local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseRed") end; local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_mirana.lua:MyItemUsageThink:castItemHorseRedDesire", "ConsiderItemHorseRed") end
 		if ( castItemHorseRedDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_red )
+			npcBot:Action_UseAbility( item_horse_red ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_red, "ability_item_usage_mirana.lua:MyItemUsageThink:23", "Action_UseAbility", nil, "ability_item_usage_mirana.lua:MyItemUsageThink:castItemHorseRedDesire", nil) end) end
 			return
 		end
 	end
 
 	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
 	then
-		local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king)
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_mirana.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
 		if ( castItemHorseKingDesire > 0 )
 		then
-			npcBot:Action_UseAbility( item_horse_king )
+			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_mirana.lua:MyItemUsageThink:33", "Action_UseAbility", nil, "ability_item_usage_mirana.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
 			return
 		end
 	end
@@ -45,6 +46,8 @@ cast03Desire = 0
 cast04Desire = 0
 
 function AbilityUsageThink()
+	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
+	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 
 	if not IsBotAwake() then return end
 	local npcBot = GetBot()
@@ -52,7 +55,7 @@ function AbilityUsageThink()
 	if J.IsAbilityInChannelPhase(ability03) then return end
 
 	MyItemUsageThink()
-	ConsiderNeutralItems()
+	if ConsiderNeutralItems() then return end
 
 	
 	-- Check if we're already using an ability
@@ -63,7 +66,7 @@ function AbilityUsageThink()
 	ability04 = npcBot:GetAbilityByName( "ability_thdots_reisenOld04" )
 
 	-- Consider using each ability
-	cast02Desire = ConsiderAbilityReisen02()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityReisen02") end; cast02Desire = ConsiderAbilityReisen02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_mirana.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityReisen02") end
 	if ( cast02Desire > 0 )
 	then
 		J.ClearActionsThrottled(npcBot, 'reisen_cast', false, 0.6)
@@ -71,7 +74,7 @@ function AbilityUsageThink()
 		return
 	end
 
-	cast03Desire, cast03Location = ConsiderAbilityReisen03()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityReisen03") end; cast03Desire, cast03Location = ConsiderAbilityReisen03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_mirana.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilityReisen03") end
 	if ( cast03Desire > 0 )
 	then
 		J.ClearActionsThrottled(npcBot, 'reisen_cast_location', true, 0.6)
@@ -79,7 +82,7 @@ function AbilityUsageThink()
 		return
 	end
 
-	cast04Desire = ConsiderAbilityReisen04()
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityReisen04") end; cast04Desire = ConsiderAbilityReisen04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_mirana.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityReisen04") end
 
 	if ( cast04Desire > 0 )
 	then
@@ -88,6 +91,8 @@ function AbilityUsageThink()
 		return
 	end
 
+	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
+	ConsiderSharedCounterplayItems()
 end
 
 ----------------------------------------------------------------------------------------------------
@@ -105,11 +110,11 @@ function ConsiderAbilityReisen02()
 	-- Make sure it's castable
 	if ( not ability02:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen02", "ability_item_usage_mirana.lua:ConsiderAbilityReisen02:108") end; return BOT_ACTION_DESIRE_NONE
 	end
 	-- as bot has mana buff and could multi controll perfectly
 	-- bot should just use this as much as possible
-	return BOT_ACTION_DESIRE_HIGH
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen02", "ability_item_usage_mirana.lua:ConsiderAbilityReisen02:112") end; return BOT_ACTION_DESIRE_HIGH
 end
 
 function ConsiderAbilityReisen03()
@@ -119,7 +124,7 @@ function ConsiderAbilityReisen03()
 	-- Make sure it's castable
 	if ( not ability03:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE, 0
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen03", "ability_item_usage_mirana.lua:ConsiderAbilityReisen03:122") end; return BOT_ACTION_DESIRE_NONE, 0
 	end
 
 	local nCastRange = ability03:GetCastRange()
@@ -128,9 +133,9 @@ function ConsiderAbilityReisen03()
 		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
-			if ( CanCastReisen03OnTarget( npcEnemy ) )
+			if ( CanCastReisen03OnTarget( npcEnemy ) and not IsPossibleIllusion(npcEnemy) )
 			then
-				return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(1)
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen03", "ability_item_usage_mirana.lua:ConsiderAbilityReisen03:133") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(1)
 			end
 		end
 	end
@@ -145,11 +150,11 @@ function ConsiderAbilityReisen03()
 		local tableNearbylanecreeps = npcBot:GetNearbyLaneCreeps(750,true)
 		if tableNearbylanecreeps ~= nil and #tableNearbylanecreeps >= 3
         then
-            return BOT_ACTION_DESIRE_HIGH, GetCenterOfUnits(tableNearbylanecreeps)
+            if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen03", "ability_item_usage_mirana.lua:ConsiderAbilityReisen03:148") end; return BOT_ACTION_DESIRE_HIGH, GetCenterOfUnits(tableNearbylanecreeps)
         end
 	end
 
-	return BOT_ACTION_DESIRE_NONE, 0
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen03", "ability_item_usage_mirana.lua:ConsiderAbilityReisen03:152") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 
 function ConsiderAbilityReisen04()
@@ -159,23 +164,25 @@ function ConsiderAbilityReisen04()
 	-- Make sure it's castable
 	if ( not ability04:IsFullyCastable() )
 	then
-		return BOT_ACTION_DESIRE_NONE
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen04", "ability_item_usage_mirana.lua:ConsiderAbilityReisen04:162") end; return BOT_ACTION_DESIRE_NONE
 	end
 
 	-- Fighting or Retreating with hero
 	if ( J.IsRetreating(npcBot, 'ability_thdots_reisenOld04') or npcBot:GetActiveMode() == BOT_MODE_ATTACK )
 	then
-		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 800, true, BOT_MODE_NONE ) -- attack range is better, wait for api :p
+		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 800, true, BOT_MODE_NONE )
+		-- 进攻人数不含可疑幻象；撤退时仍保留实际威胁。
+		if not IsRetreating(npcBot, 'ability_thdots_reisenOld04') then tableNearbyEnemyHeroes = GetEnemyHeroCandidates(npcBot, tableNearbyEnemyHeroes) end -- attack range is better, wait for api :p
 		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
 		do
 			if ( npcEnemy ~= nil )
 			then
-				return BOT_ACTION_DESIRE_MODERATE
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen04", "ability_item_usage_mirana.lua:ConsiderAbilityReisen04:173") end; return BOT_ACTION_DESIRE_MODERATE
 			end
 		end
 	end
 
-	return BOT_ACTION_DESIRE_NONE
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityReisen04", "ability_item_usage_mirana.lua:ConsiderAbilityReisen04:178") end; return BOT_ACTION_DESIRE_NONE
 
 end
 

@@ -1,17 +1,12 @@
+local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local C = require(GetScriptDirectory()..'/THDFuncLib/heroes/sagume/sagume_config')
 local Profile = require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
 local U = {}
 
--- 独立冷入口也使用物品模块的同一判据，避免依赖其先注册全局函数。
-local function SafeHasModifier(target, modifier)
-	if target == nil or target.HasModifier == nil then return false end
-	local ok, result = pcall(function() return target:HasModifier(modifier) end)
-	return ok and result == true
-end
-local function IsPossibleIllusion(target)
-	return SafeHasModifier(target, 'modifier_flandre01_illusion_model')
-		or SafeHasModifier(target, 'modifier_illusion')
-end
+-- 独立冷入口与共享技能使用相同的幻象观察模块。
+local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
+local IsPossibleIllusion = Illusion.IsSuspected
+U.IsSuspectedIllusion = Illusion.IsSuspected
 
 function U.Safe(default, fn)
 	local ok, value = pcall(fn)
@@ -207,9 +202,9 @@ function U.Issue(bot, intent)
 		castTargetId=intent.target and U.Safe(nil,function() return intent.target:GetPlayerID() end),
 	}
 	bot.THD_SagumeActionUntil = state.pending.expiresAt
-	if intent.location then bot:Action_UseAbilityOnLocation(a,intent.location)
-	elseif intent.target then bot:Action_UseAbilityOnEntity(a,intent.target)
-	else bot:Action_UseAbility(a) end
+	if intent.location then bot:Action_UseAbilityOnLocation(a,intent.location); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, a, "THDFuncLib/heroes/sagume/sagume_util.lua:U.Issue:210", "Action_UseAbilityOnLocation", intent.location, nil, (intent and intent.reason)) end) end
+	elseif intent.target then bot:Action_UseAbilityOnEntity(a,intent.target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, a, "THDFuncLib/heroes/sagume/sagume_util.lua:U.Issue:211", "Action_UseAbilityOnEntity", intent.target, nil, (intent and intent.reason)) end) end
+	else bot:Action_UseAbility(a); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, a, "THDFuncLib/heroes/sagume/sagume_util.lua:U.Issue:212", "Action_UseAbility", nil, nil, (intent and intent.reason)) end) end end
 	U.Log(bot,'issued',{ability=name,reason=intent.reason,target=intent.target and intent.target:GetPlayerID() or -1})
 	return true
 end

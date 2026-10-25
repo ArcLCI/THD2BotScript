@@ -1282,6 +1282,10 @@ function ____exports.HasValue(set, value)
     return false
 end
 function ____exports.CountBackpackEmptySpace(bot)
+    -- 无效或不可见的非同队单位不参与空位统计，保持数值返回值。
+    if bot == nil or bot:IsNull() or (bot:GetTeam() ~= GetTeam() and not bot:CanBeSeen()) then
+        return 0
+    end
     local count = 3
     for ____, slot in ipairs({6, 7, 8}) do
         if bot:GetItemInSlot(slot) ~= nil then
