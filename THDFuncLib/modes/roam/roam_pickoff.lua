@@ -1,6 +1,7 @@
 local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local TeamStrategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/team_strategy')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
 local Consumables = require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
@@ -373,7 +374,7 @@ local function GetPosition(unit)
 end
 
 local function GetReadyTP(unit)
-	local item = Safe(nil, function() return J.Utils.GetItemFromFullInventory(unit, 'item_tpscroll') end)
+	local item = Teleport.Item(unit)
 	if item == nil or not Safe(false, function() return J.CanCastAbility(item) end) then return nil end
 	return item
 end
@@ -382,14 +383,16 @@ local function BuildTPPlan(unit, targetLocation, distance, speed)
 	if distance < Config.TP_MIN_WALK_DISTANCE or GetReadyTP(unit) == nil then return nil end
 	if Safe(false, function() return unit:WasRecentlyDamagedByAnyHero(2.0) end) then return nil end
 	if #(Safe({}, function() return unit:GetNearbyHeroes(Config.TP_SAFE_RADIUS, true, BOT_MODE_NONE) end) or {}) > 0 then return nil end
-	local tpLocation = Safe(nil, function() return J.GetNearbyLocationToTp(targetLocation) end)
-	if tpLocation == nil then return nil end
+	local item = GetReadyTP(unit)
+	local selection=Teleport.Plan(unit,item,targetLocation,{purpose='gank',owner='gank',
+		maxLandingDistance=Config.TP_MAX_LANDING_DISTANCE,minDistance=Config.TP_MIN_WALK_DISTANCE-1000,
+		minTimeSaving=Config.TP_MIN_TIME_SAVING})
+	if not selection then return nil end
+	local tpLocation=selection.landing
 	local landingDistance = LocationDistance(tpLocation, targetLocation)
 	if landingDistance > Config.TP_MAX_LANDING_DISTANCE then return nil end
-	local item = GetReadyTP(unit)
-	local channel = Safe(Config.TP_CHANNEL_TIME_ESTIMATE, function() return item:GetChannelTime() end)
-	if type(channel) ~= 'number' or channel <= 0 then channel = Config.TP_CHANNEL_TIME_ESTIMATE end
-	local travel = channel + landingDistance / speed
+	local channel = selection.channelTime -- 抓单使用共享TP规划确认的时长。
+	local travel = selection.travelTime
 	if travel + Config.TP_MIN_TIME_SAVING >= distance / speed then return nil end
 	return {
 		route = 'tp', useTP = true, tpLocation = tpLocation, targetLocation = targetLocation,

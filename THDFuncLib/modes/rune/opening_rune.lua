@@ -3,7 +3,7 @@ local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local Geometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local Wasteland = require(GetScriptDirectory()..'/THDFuncLib/modes/rune/wasteland_config')
-local O = {VERSION='OPENING-RUNE-20261025-R8', DEADLINE=12, PICKUP_END=8, COMBAT_END=30}
+local O = {VERSION='OPENING-MID-LEASH-20261108-R1', DEADLINE=12, PICKUP_END=8, COMBAT_END=30}
 local HEALTH_TO_ADVANCE = 0.65
 local OBSERVATION_INTERVAL = 0.25
 local AMBUSH_CLEAR_SECONDS = 4
@@ -91,10 +91,24 @@ local function NewPlan(bot,roster)
 	for _,entry in ipairs(roster) do
 		if entry.lane==lane then plan.openingGroupIDs[entry.id]=true;plan.openingGroupCount=plan.openingGroupCount+1 end
 	end
+	-- 沿用旧出门锚点；中路塔后落点不可用时也只回退到这条原生行程。
+	local second=GetTower(GetTeam(),lane==LANE_TOP and TOWER_TOP_2 or (lane==LANE_BOT and TOWER_BOT_2 or TOWER_MID_2))
+	plan.openingGoOut=second and J.Site.GetXUnitsTowardsLocation(second,anchor,300) or Towards(anchor,GetAncient(GetTeam()):GetLocation(),180)
 	if role=='mid' then
-		local first,second=GetRuneSpawnLocation(RUNE_POWERUP_1),GetRuneSpawnLocation(RUNE_POWERUP_2)
-		local center=first and second and (first+second)*0.5 or GetAncient(GetOpposingTeam()):GetLocation()
-		plan.key='mid';plan.openingStage=Towards(anchor,center,450);plan.openingCover=plan.openingStage
+		local home=GetAncient(GetTeam()):GetLocation()
+		local ordinal=1
+		for _,entry in ipairs(roster) do if entry.lane==lane and entry.id<bot:GetPlayerID() then ordinal=ordinal+1 end end
+		local lateral=(ordinal%2==0 and 1 or -1)*math.min(3,math.ceil(ordinal/2))*180
+		local guarded=Wasteland.UseOpeningMidChaseDefense()
+		local distance=guarded and 450 or 350
+		plan.key='mid';plan.openingStage=plan.openingGoOut
+		-- 固定在己方一侧并错位等待，不做巡逻；一旦提交，不随敌人或模式切换改锚点。
+		for _,offset in ipairs({lateral,0}) do
+			local point=Towards(anchor,home,distance,offset)
+			if IsLocationPassable(point) and GetHeightLevel(point)>=GetHeightLevel(anchor) then plan.openingStage=point;break end
+		end
+		plan.openingCover=plan.openingStage
+		plan.openingMidRadius=guarded and 400 or nil
 	else
 		plan.key=role=='safe' and NearestRune(GetAncient(GetTeam()):GetLocation(),{RUNE_BOUNTY_1,RUNE_BOUNTY_2})
 			or NearestRune(anchor,{RUNE_POWERUP_1,RUNE_POWERUP_2})
@@ -109,9 +123,6 @@ local function NewPlan(bot,roster)
 		plan.openingStage=BankPoint(plan.openingRuneLocation,anchor,assembly,lateral)
 		plan.openingCover=BankPoint(plan.openingRuneLocation,anchor,350,lateral)
 	end
-	-- 复用旧版出门锚点：己方二塔朝一塔前进300，长途移动交给原生寻路。
-	local second=GetTower(GetTeam(),lane==LANE_TOP and TOWER_TOP_2 or (lane==LANE_BOT and TOWER_BOT_2 or TOWER_MID_2))
-	plan.openingGoOut=second and J.Site.GetXUnitsTowardsLocation(second,anchor,300) or Towards(anchor,GetAncient(GetTeam()):GetLocation(),180)
 	plan.openingLowerDefense=Wasteland.UseOpeningLowerRiverDefense() and plan.key==RUNE_POWERUP_2
 	plan.openingRequired=plan.openingLowerDefense and 2 or math.min(2,plan.openingGroupCount)
 	return plan
@@ -377,6 +388,15 @@ function O.Evaluate(bot,active,fresh)
 	plan.score=RemapValClamped(J.GetHP(bot),0.2,0.8,0,BOT_MODE_DESIRE_MODERATE)
 	return plan
 end
+function O.MidBoundary(bot)
+	local now=DotaTime()
+	local seed=bot.THD_OpeningRune and bot.THD_OpeningRune.seed
+	-- Rune结束仅关闭取符任务；固定边界在Attack接管后仍持续到0秒，不重领任务。
+	if now<-60 or now>=0 or not bot:IsAlive() or not Wasteland.UseOpeningMidChaseDefense()
+		or not seed or seed.key~='mid' or not seed.openingMidRadius then return nil end
+	return {center=seed.openingStage,home=seed.openingGoOut,radius=seed.openingMidRadius,
+		untilAt=0,plan=seed.openingPlanID}
+end
 function O.CombatContext(bot,heldArea)
 	local now=DotaTime()
 	local state=GetGameState()
@@ -386,6 +406,20 @@ function O.CombatContext(bot,heldArea)
 	local target=bot:GetAttackTarget()
 	if not EnemyVisible(target) then target=bot:GetTarget() end
 	local targetPoint=EnemyVisible(target) and target:GetLocation() or nil
+	local mid=O.MidBoundary(bot)
+	if mid then
+		local status=bot.THD_NativePursuitDepthStatus
+		-- 原生已接收本计划边界才配套回撤，避免单独Lua拉回后立刻又被同一目标带走。
+		if not status or status.status~=1 or status.protocol~='PDP2' or status.midPlan~=mid.plan or now-status.at>=0.75 then return nil end
+		local origin=bot:GetLocation()
+		if Geometry.Distance(origin,mid.center)<=mid.radius
+			or Geometry.Distance(origin,mid.home)<Geometry.Distance(mid.center,mid.home) then return nil end
+		local sight=Observe(bot,seed,false)
+		local result=Copy(Contest(bot,origin,sight,Roster()))
+		result.area,result.point,result.anchor=mid.center,targetPoint or origin,mid.center
+		result.midReturn,result.midRadius,result.midPlan=true,mid.radius,mid.plan
+		return result
+	end
 	local area=heldArea
 	local nearest=math.huge
 	if not area then
@@ -412,7 +446,7 @@ function O.Commit(bot,task)
 		memo.seed={}
 		for _,key in ipairs({'kind','key','deadline','arrivalRadius','stallSeconds','openingLane','openingGroup',
 			'openingRuneLocation','openingStage','openingCover','openingPicker','openingRole','openingGoOut',
-			'openingGroupIDs','openingGroupCount','openingRequired','openingLowerDefense'}) do memo.seed[key]=task[key] end
+			'openingGroupIDs','openingGroupCount','openingRequired','openingLowerDefense','openingMidRadius'}) do memo.seed[key]=task[key] end
 		memo.seed.openingPlanID=memo.planSequence
 	end
 	-- seed只存不可变分配；行程游标、阶段、进符标记始终留在同一活动任务上。

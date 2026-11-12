@@ -1,5 +1,6 @@
 -- 普通移动/普攻的意图复用；施法队列和模式任务不归此模块所有。
 local A = {}
+local MystiaCharge = require(GetScriptDirectory()..'/THDFuncLib/heroes/mystia/mystia_charge')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Clown=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/clown_avoidance')
 local NeutralLifecycle=require(GetScriptDirectory()..'/THDFuncLib/neutral_lifecycle')
@@ -37,6 +38,23 @@ function A.HinaProtected(unit)
     return state~=nil and unit:GetUnitName()=='npc_dota_hero_witch_doctor'
         and (state.kind~='spin' or state.started==true)
         and unit:IsAlive() and DotaTime()<=state.expires
+end
+
+-- 辉夜只持有本次Q预瞄/七波及已提交短施法；R场地和宝具持续期不占动作锁。
+function A.KaguyaProtected(unit)
+    if unit==nil or unit:GetUnitName()~='npc_dota_hero_furion' or not unit:IsAlive() then return false end
+    local now=DotaTime()
+    local s=unit.THD_Kaguya
+    if s and s.started and now<=s.expires then return true end
+    local p=unit.THD_KaguyaData and unit.THD_KaguyaData.pending
+    if p and p.handle and not p.handle:IsNull()
+        and (now<=p.untilAt or p.handle:IsInAbilityPhase() or p.handle:IsChanneling()) then return true end
+    for _,name in ipairs({'ability_thdots_kaguya01','ability_thdots_kaguya02',
+        'ability_thdots_kaguya03','ability_thdots_kaguya04'}) do
+        local a=unit:GetAbilityByName(name)
+        if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+    end
+    return false
 end
 
 -- 蕾米利亚只保护已提交动作、W往返间隙与真实自锁；R持续开启不持有动作锁。
@@ -108,14 +126,73 @@ function A.LarvaProtected(unit)
 	return s~=nil and s.follow~=nil and DotaTime()<s.follow.expires
 end
 
+-- 爱莲只保护已提交启动窗口与真实前摇；E飞行和R等爆发不占动作锁。
+function A.EllenProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_arc_warden' or not unit:IsAlive() then return false end
+	local p=unit.THD_Ellen and unit.THD_Ellen.pending
+	if p and p.handle and not p.handle:IsNull() and
+		(DotaTime()<p.untilAt or p.handle:IsInAbilityPhase() or p.handle:IsChanneling()) then return true end
+	for _,name in ipairs({'ability_thdots_ellen01','ability_thdots_ellen02','ability_thdots_ellen03',
+		'ability_thdots_ellen03_end','ability_thdots_ellen04','void_spirit_aether_remnant'}) do
+		local a=unit:GetAbilityByName(name)
+		if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+	end
+	return false
+end
+
+-- 梅蒂欣R由游戏侧换队并限制命令；只查当前八云蓝本机的实际控制状态。
+function A.RanControlled(unit)
+	return unit~=nil and not unit:IsNull() and unit==GetBot()
+		and unit:GetUnitName()=='npc_dota_hero_puck' and unit:IsAlive()
+		and unit:HasModifier('modifier_thdots_medicine04_debuff')
+end
+
+-- 八云蓝保护受控期间、已发技能与有界Q换位链；旗帜、减速及R光环不持锁。
+function A.RanProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_puck' or not unit:IsAlive() then return false end
+	if A.RanControlled(unit) then return true end
+	local s,now=unit.THD_Ran,DotaTime()
+	local p=s and s.pending
+	if p and p.ability and not p.ability:IsNull() and
+		(now<p.untilAt or p.ability:IsInAbilityPhase() or p.ability:IsChanneling()) then return true end
+	if s and s.chain and s.chain.started and now<s.chain.deadline then return true end
+	for _,name in ipairs({'ability_thdots_ran01','ability_thdots_ran02','ability_thdots_ran03',
+		'ability_thdots_ran04','ability_thdots_RanEx'}) do
+		local a=unit:GetAbilityByName(name)
+		if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+	end
+	return false
+end
+
+-- 神奈子只保护已提交前摇/群疗/退阵确认；普通阵地行动由ROAM租约控制。
+function A.YasakaProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_zuus' or not unit:IsAlive() then return false end
+	local s=unit.THD_Yasaka
+	local p=s and s.pending
+	if p and p.handle and not p.handle:IsNull() and (DotaTime()<p.untilAt
+		or p.handle:IsInAbilityPhase() or p.handle:IsChanneling()) then return true end
+	for _,name in ipairs({'ability_thdots_yasaka01','ability_thdots_yasaka02','ability_thdots_yasaka03',
+		'ability_thdots_yasaka04_release','ability_thdots_yasaka04_quit',
+		'ability_thdots_yasaka41','ability_thdots_yasaka42','ability_thdots_yasaka43'}) do
+		local a=unit:GetAbilityByName(name)
+		if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+	end
+	return false
+end
+
 function A.Protected(unit, owner, lifecycleOnly)
 	if unit == nil or unit:IsNull() or not unit:IsAlive() then return true end
+	if A.YasakaProtected(unit) then return true end
+	if owner~='ran' and A.RanProtected(unit) then return true end
+	if owner ~= 'mystia_charge' and unit.THD_MystiaCharge and MystiaCharge.Active(unit) then return true end
 	if NeutralLifecycle.Protected(unit) then return true end
+	if A.EllenProtected(unit) then return true end
 	if owner~='larva' and A.LarvaProtected(unit) then return true end
 	if A.MedicineProtected(unit) then return true end
 	if A.RemiliaProtected(unit,owner=='remilia_inventory') then return true end
 	if A.ShikieikiProtected(unit) then return true end
 	if owner ~= 'hina' and A.HinaProtected(unit) then return true end
+	if owner ~= 'kaguya' and A.KaguyaProtected(unit) then return true end
 	if A.YuyukoProtected(unit,owner=='yuyuko_inventory') then return true end
 	if A.DaiyouseiProtected(unit) then return true end
 	if A.TeiBurstProtected(unit) then return true end
@@ -172,6 +249,8 @@ end
 function A.TeiEngagementProtected(unit)
 	local state=unit and unit.THD_TeiEngagement
 	if state==nil or not unit:IsAlive() then return false end
+	-- 普通站位等待不锁攻击、物品和其他模式；只保护已开始的爆发跟进。
+	if state.phase=='wait' then return false end
 	if DotaTime()<=state.expires then return true end
 	local pending=state.pendingJump
 	return pending~=nil and pending.handle~=nil and not pending.handle:IsNull()
@@ -255,23 +334,65 @@ function A.Forget(unit)
 	if unit ~= nil then unit.THD_ActionIntent = nil end
 end
 
-function A.Attack(unit, target, once, owner)
-	if not A.ValidTarget(target) or A.Protected(unit, owner) then return false, false end
-	if target:IsInvulnerable() or target:IsAttackImmune() or target:HasModifier('modifier_fountain_glyph') then return false,false end
+-- 可选执行凭据只限制携带它的任务动作；旧英雄入口保持原有接口和优先级。
+function A.CheckExecutionCredential(unit, credential)
+	if credential == nil then return true end
+	local state = unit and unit.THD_ModeTasks and unit.THD_ModeTasks[credential.owner]
+	local task = state and state.active
+	if not task or task.executionVersion ~= 2 or unit.THD_ExecutionOwner ~= credential.owner then return false,'owner_lost' end
+	if unit:GetActiveMode() ~= credential.mode or task.mode ~= credential.mode then return false,'mode_changed' end
+	if task.key ~= credential.key or task.generation ~= credential.generation or task.missionId ~= credential.missionId then return false,'generation_changed' end
+	if not unit:IsAlive() or DotaTime() >= (task.deadline or math.huge) then return false,'dead_or_expired' end
+	local objective = task.objective
+	if objective and (objective:IsNull() or not objective:IsAlive()) then return false,'objective_lost' end
+	return true,'owned'
+end
+local function TaskActionLog(unit, credential, kind, result, reason, protected, owner)
+	if credential == nil or not ExecutionConfig.DEBUG then return end
+	local now = DotaTime()
+	local signature = credential.key..':'..tostring(credential.generation)..':'..result..':'..tostring(reason)
+	local old = unit.THD_TaskActionLog
+	if result ~= 'issued' and old and old.signature == signature and now-old.at < 1 then return end
+	unit.THD_TaskActionLog = {signature=signature,at=now}
+	local function Token(value) return tostring(value):gsub('%s','_') end
+	print(string.format('[BOT][TaskAction] schema=1 run_id=%s time=%.3f pid=%d team=%d owner=%s effective_owner=%s mission_id=%s key=%s generation=%s mode=%d action=%s result=%s reason=%s credential_valid=%s protected=%s',
+		ExecutionConfig.RUN_ID,now,unit:GetPlayerID(),unit:GetTeam(),Token(credential.owner),Token(owner),Token(credential.missionId),
+		Token(credential.key),Token(credential.generation),unit:GetActiveMode(),kind,result,Token(reason),tostring(result~='credential_rejected'),tostring(protected==true)))
+end
+
+function A.Attack(unit, target, once, owner, credential)
+	local valid, reason = A.CheckExecutionCredential(unit, credential)
+	if not valid then TaskActionLog(unit,credential,'attack','credential_rejected',reason,false,owner);return false,false end
+	if not A.ValidTarget(target) then TaskActionLog(unit,credential,'attack','blocked','target_invalid',false,owner);return false,false end
+	if A.Protected(unit, owner) then TaskActionLog(unit,credential,'attack','blocked','protected_lifecycle',true,owner);return false,false end
+	if target:IsInvulnerable() or target:IsAttackImmune() or target:HasModifier('modifier_fountain_glyph') then
+		TaskActionLog(unit,credential,'attack','blocked','target_immune',false,owner);return false,false
+	end
 	-- 与原生Attack同用短时驻留代价；只拒绝本次普通攻击，不发STOP或替换移动。
-	if not Clown.AttackAllowed(unit,target) then return false,false end
+	if not Clown.AttackAllowed(unit,target) then TaskActionLog(unit,credential,'attack','blocked','attack_safety',false,owner);return false,false end
 	-- 动作仍然存活时复用；一次攻击完成回到空闲后才允许下一次攻击。
 	if unit:GetCurrentActionType() == BOT_ACTION_TYPE_ATTACK and unit:GetAttackTarget() == target then
+		TaskActionLog(unit,credential,'attack','reused','matching_action',false,owner)
 		return true, false
 	end
 	unit:Action_AttackUnit(target, once == true)
 	A.NoteIssued(unit,'attack',target)
 	unit.THD_ActionIntent = nil
+	TaskActionLog(unit,credential,'attack','issued','submitted',false,owner)
 	return true, true
 end
 
-function A.Move(unit, location, tolerance, kind, force, owner)
-	if location == nil or A.Protected(unit, owner) then return false, false end
+function A.Move(unit, location, tolerance, kind, force, owner, credential)
+	local valid, reason = A.CheckExecutionCredential(unit, credential)
+	if not valid then TaskActionLog(unit,credential,kind or 'move','credential_rejected',reason,false,owner);return false,false end
+	if location == nil then TaskActionLog(unit,credential,kind or 'move','blocked','location_missing',false,owner);return false,false end
+	if A.Protected(unit, owner) then TaskActionLog(unit,credential,kind or 'move','blocked','protected_lifecycle',true,owner);return false,false end
+	local requested=location
+	local held
+	location,held=Clown.MoveGoal(unit,location,owner)
+	-- 已持有的显式生命周期仍由原所有者推进；普通再入用原移动入口停在圈外。
+	if held and A.Protected(unit,nil,true) then location,held=requested,false end
+	if held then kind,force,owner='move',false,'clown_reentry' end
 	kind = kind or 'move'
 	local actionType = kind == 'direct' and BOT_ACTION_TYPE_MOVE_TO_DIRECTLY
 		or kind == 'attack_move' and BOT_ACTION_TYPE_ATTACKMOVE or BOT_ACTION_TYPE_MOVE_TO
@@ -279,21 +400,27 @@ function A.Move(unit, location, tolerance, kind, force, owner)
 	local now, current = DotaTime(), unit:GetLocation()
 	local mode = unit==GetBot() and unit:GetActiveMode() or BOT_MODE_NONE
 	if not force and previous ~= nil and previous.kind == kind and previous.mode == mode and previous.owner==owner
+	and (credential==nil or (previous.executionKey==credential.key and previous.executionGeneration==credential.generation))
 	and unit:GetCurrentActionType() == actionType and Distance(previous.location, location) <= (tolerance or 100) then
 		local remaining = Distance(current, previous.location)
 		if previous.bestDistance - remaining >= 32 then
 			previous.bestDistance, previous.progressAt = remaining, now
 		end
 		-- API不暴露原生移动目的地；无位移时有限重试，任务层另行判定无进展退出。
-		if now - previous.progressAt < 1.2 or Distance(current, location) <= 32 then return true, false end
+		if now - previous.progressAt < 1.2 or Distance(current, location) <= 32 then
+			TaskActionLog(unit,credential,kind,'reused',held and 'clown_reentry' or 'matching_action',false,owner)
+			return not held, false
+		end
 	end
 	if kind == 'direct' then unit:Action_MoveDirectly(location)
 	elseif kind == 'attack_move' then unit:Action_AttackMove(location)
 	else unit:Action_MoveToLocation(location) end
 	A.NoteIssued(unit,kind,nil,location)
 	unit.THD_ActionIntent = {kind=kind, mode=mode, owner=owner, location=Vector(location.x,location.y,location.z),
-		bestDistance=Distance(current,location), progressAt=now}
-	return true, true
+		bestDistance=Distance(current,location), progressAt=now, executionKey=credential and credential.key,
+		executionGeneration=credential and credential.generation}
+	TaskActionLog(unit,credential,kind,'issued',held and 'clown_reentry' or 'submitted',false,owner)
+	return not held, true
 end
 
 function A.GuardDesire(unit, mode, callback)

@@ -55,7 +55,9 @@ local function FlowerThink(ownerBot, flower)
 end
 
 function MinionThink(hMinionUnit)
-	if hMinionUnit == nil or hMinionUnit:IsNull() or not hMinionUnit:IsAlive() then return end
+	-- 同队检查放在花朵和幻象分支之前，拒绝外部传入的敌方实体。
+	if hMinionUnit == nil or hMinionUnit:IsNull() or hMinionUnit:GetTeam() ~= GetTeam()
+	or not hMinionUnit:IsAlive() then return end
 	local ownerBot = GetBot()
 	if hMinionUnit:GetUnitName() == FLOWER_NAME then
 		FlowerThink(ownerBot, hMinionUnit)

@@ -192,8 +192,10 @@ function M.Think(bot)
 				local count=math.min(4,(previous and previous.count or 0)+1)
 				failedUses[bot][name]={count=count,untilAt=DotaTime()+math.min(32,8*count)}
 				Log(bot,'released',name,'cast_unconfirmed');Consumables.Release(bot,REQUESTER,'cast_unconfirmed')
-				nextUse[bot]=DotaTime()+2;return true
+				nextUse[bot]=DotaTime()+2
 			end
+			-- 确认超时只登记重试或释放，由普通物品入口推进后续动作。
+			return true
 		end
 		local item=Consumables.GetReadyItem(bot,name,REQUESTER)
 		if item then
@@ -264,5 +266,10 @@ function M.SharedThink(bot)
 	local owned=M.Think(bot)
 	bot.THD_LotusSharedOwned=owned==true
 	return owned
+end
+
+-- 只推进本模块已发单的确认，允许英雄在动作保护期间调用。
+function M.PumpCastConfirmation(bot)
+	if Consumables.IsCastConfirmationPending(bot,REQUESTER) then M.SharedThink(bot) end
 end
 return M

@@ -195,6 +195,10 @@ local function At(list,point,radius)
     return count,nearest
 end
 local function Pressure(c,u)
+    -- 先守住受伤记录的同队权限；拒绝的句柄不参与压力评分。
+    if u==nil or u:IsNull() or u:GetTeam()~=GetTeam() then
+        return {attackers=0,dps=0,recent=false,magic=false,score=0}
+    end
     local attackers,dps,casting=0,0,0
     for _,enemy in ipairs(c.enemies) do
         local d=GetUnitToUnitDistance(enemy,u)
@@ -327,7 +331,17 @@ local function CastR(bot,s,c,emergencyOnly)
             if HP(u)<=0.25 then
                 for _,ally in ipairs(c.allies) do if ally:GetAttackTarget()==u then finishing=true;break end end
             end
-            local engaged=u:WasRecentlyDamagedByAnyHero(2) or (victim and Friendly(bot,victim))
+            -- 敌方受伤历史不可读，改用双方当前可见的攻击关系判断交战。
+            local engaged=victim and Friendly(bot,victim)
+            if not engaged then
+                for _,ally in ipairs(c.allies) do
+                    if Friendly(bot,ally) and ally:GetAttackTarget()==u
+                    and GetUnitToUnitDistance(ally,u)<=ally:GetAttackRange()+200 then
+                        engaged=true
+                        break
+                    end
+                end
+            end
             local ordinary=not c.retreat and c.combat and not finishing and recipients>0
                 and (not upgraded or (close>=2 and engaged))
             local purpose=isolate and 'emergency' or nil
@@ -465,10 +479,12 @@ local function Defense(bot,s,c)
     if Ready(mirror) then
         local target,score
         for _,u in ipairs(c.allies) do
-            local pressure=Pressure(c,u)
-            if Friendly(bot,u) and InRange(bot,mirror,u) and not u:HasModifier('modifier_item_green_dam_barrier')
-            and pressure.magic and (pressure.recent or HP(u)<0.6) then
-                if not score or pressure.score>score then target,score=u,pressure.score end
+            -- 先筛选友军，再读取压力及血量，保留原护盾评分。
+            if Friendly(bot,u) and InRange(bot,mirror,u) and not u:HasModifier('modifier_item_green_dam_barrier') then
+                local pressure=Pressure(c,u)
+                if pressure.magic and (pressure.recent or HP(u)<0.6) then
+                    if not score or pressure.score>score then target,score=u,pressure.score end
+                end
             end
         end
         if target and Submit(bot,s,mirror,'mirror',target,nil,'modifier_item_green_dam_barrier') then return true end
@@ -554,12 +570,15 @@ local function Jump(bot,s,c,escape)
         local e=bot:GetAbilityByName(E)
         if Ready(e) then
             for _,ally in ipairs(c.allies) do
-                local p=Pressure(c,ally)
-                local distance=GetUnitToUnitDistance(bot,ally)
-                if ally~=bot and Friendly(bot,ally) and p.attackers>0 and distance>Range(e) and distance<=Range(e)+range-100 then
-                    local point=Clamp(origin,ally:GetLocation(),math.min(range,distance-Range(e)+100))
-                    local count=At(c.visible,point,800)
-                    if count<=At(c.allies,point,950) and count<=2 and Landing(bot,c,point,false) then landing=point;break end
+                -- 先确认支援对象为有效友军，再读取压力及距离。
+                if ally~=bot and Friendly(bot,ally) then
+                    local p=Pressure(c,ally)
+                    local distance=GetUnitToUnitDistance(bot,ally)
+                    if p.attackers>0 and distance>Range(e) and distance<=Range(e)+range-100 then
+                        local point=Clamp(origin,ally:GetLocation(),math.min(range,distance-Range(e)+100))
+                        local count=At(c.visible,point,800)
+                        if count<=At(c.allies,point,950) and count<=2 and Landing(bot,c,point,false) then landing=point;break end
+                    end
                 end
             end
         end

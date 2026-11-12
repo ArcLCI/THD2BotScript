@@ -79,6 +79,10 @@ function T.Evaluate(snapshot,previous)
 		candidateCount=#snapshot.candidates,supportCount=snapshot.supportCount,distance=chosen.distance,rejects=#rejects>0 and table.concat(rejects,'|') or 'none'}
 end
 function T.Publish(bot,missionID,state,decision,now)
+	-- 仅交接原接战锚点；原生接管/重复攻击不能重新获得一份深入距离预算。
+	if decision.target~=nil and state.anchor~=nil then
+		bot.THD_NativePursuitSeed={target=decision.target,anchor=Copy(state.anchor),expiresAt=now+8}
+	end
 	bot.THD_GankCombatContext={missionID=missionID,target=decision.target,targetKey=decision.targetKey,
 		action=decision.action,reason=decision.reason,revision=decision.revision,expiresAt=now+Config.TACTICS_CONTEXT_TTL,
 		deadline=decision.deadline,chaseUsed=state.chaseUsed,active=decision.action~='handoff'}

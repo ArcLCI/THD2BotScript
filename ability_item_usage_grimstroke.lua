@@ -1,304 +1,190 @@
-local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
+local Combat = require(GetScriptDirectory()..'/THDFuncLib/heroes/seiga/seiga_combat')
+local Space = require(GetScriptDirectory()..'/THDFuncLib/heroes/seiga/seiga_space')
+local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local Profile = require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
+local Trace = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
+require(GetScriptDirectory()..'/thd2_item_usage')
 
-require(GetScriptDirectory() ..  "/thd2_item_usage")
+local rescueItems = {'item_tuzhushen', 'item_qijizhixing', 'item_ghost_balloon'}
+local flowerShield = 'modifier_item_flower_umbrella_spellstart_buff'
+local healLock = 'modifier_item_hakurei_ticket_feast_buff'
 
-----------------------------------------------------------------------------------------------------
-
-local cast01Desire,cast02Desire,cast03Desire,cast04Desire,castExDesire = 0,0,0,0,0
-local ability01,ability02,ability03,ability04,abilityEx,cast01Target,cast02Target,cast03Target,cast04Target,castExLocation
-
-
-function MyItemUsageThink()
-
-	local npcBot = GetBot()
-
-	-- Check if we're already using an ability
-	if ( npcBot:IsMuted() or npcBot:IsUsingAbility() ) then return end
-
-	local item_horse_red = IsItemAvailable( "item_horse_red" )
-	local item_horse_king = IsItemAvailable( "item_horse_king")
-
-	if ( item_horse_red~=nil and item_horse_red:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseRed") end; local castItemHorseRedDesire = ConsiderItemHorseRed(item_horse_red); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemHorseRedDesire", "ConsiderItemHorseRed") end
-		if ( castItemHorseRedDesire > 0 )
-		then
-			npcBot:Action_UseAbility( item_horse_red ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_red, "ability_item_usage_grimstroke.lua:MyItemUsageThink:25", "Action_UseAbility", nil, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemHorseRedDesire", nil) end) end
-			return
+local function UseRescue(bot)
+	local best, target, reason, bestScore
+	for _, name in ipairs(rescueItems) do
+		local item = IsItemAvailable(name)
+		if item and item:IsFullyCastable() then
+			local desire, ally, why, score = ConsiderItemRescue(item)
+			if desire > 0 and ally and (bestScore == nil or score > bestScore) then
+				best, target, reason, bestScore = item, ally, why, score
+			end
 		end
 	end
-
-	if ( item_horse_king~=nil and item_horse_king:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemHorseKing") end; local castItemHorseKingDesire = ConsiderItemHorseKing(item_horse_king); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemHorseKingDesire", "ConsiderItemHorseKing") end
-		if ( castItemHorseKingDesire > 0 )
-		then
-			npcBot:Action_UseAbility( item_horse_king ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_horse_king, "ability_item_usage_grimstroke.lua:MyItemUsageThink:35", "Action_UseAbility", nil, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemHorseKingDesire", nil) end) end
-			return
-		end
+	if best == nil or not UseRescueItem(bot, best, target) then return false end
+	if Trace.ENABLED then
+		pcall(Trace.FinalSite, bot, best, 'ability_item_usage_grimstroke.lua:rescue', 'Action_UseAbilityOnEntity', target, nil, reason)
 	end
-
-	local item_stand = IsItemAvailable( "item_dummy_doll1" )
-	if ( item_stand~=nil and item_stand:IsFullyCastable() )
-	then
-		--print("stun item exist")
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderItemStand") end; local castItemStandDesire = ConsiderItemStand( item_stand ); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemStandDesire", "ConsiderItemStand") end
-		if ( castItemStandDesire > 0 )
-		then
-			--print("stun luanch")
-			npcBot:Action_UseAbility( item_stand ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, item_stand, "ability_item_usage_grimstroke.lua:MyItemUsageThink:48", "Action_UseAbility", nil, "ability_item_usage_grimstroke.lua:MyItemUsageThink:castItemStandDesire", nil) end) end
-			return
-		end
-	end
+	return true
 end
 
-----------------------------------------------------------------------------------------------------
+local function UseNoTarget(bot, item, reason)
+	Actions.Protect(bot, item, 0.15)
+	bot:Action_UseAbility(item)
+	Actions.NoteIssued(bot, 'ability')
+	if Trace.ENABLED then
+		pcall(Trace.FinalSite, bot, item, 'ability_item_usage_grimstroke.lua:'..reason, 'Action_UseAbility', nil, nil, reason)
+	end
+	return true
+end
+
+local function ConsiderFlowerUmbrella(bot, item)
+	local radius = item:GetSpecialValueInt('aura_radius')
+	local attackers = 0
+	-- 只计可见且能打到伞内英雄的普攻手，已受阳伞保护的队友不触发。
+	for _, enemy in ipairs(J.GetNearbyHeroes(bot, 1599, true, BOT_MODE_NONE)) do
+		local ally = enemy:GetAttackTarget()
+		if Space.Ally(bot, ally) and not ally:IsInvulnerable() and not ally:HasModifier(flowerShield)
+			and GetUnitToUnitDistance(bot, ally) <= radius and not enemy:IsDisarmed() and not enemy:IsStunned()
+			and GetUnitToUnitDistance(enemy, ally) <= enemy:GetAttackRange()+120 then
+			attackers = attackers+1
+			if attackers >= 2 or J.GetHP(ally) <= 0.65 then return true end
+		end
+	end
+	return false
+end
+
+local function EnemyNearAlly(bot, ally)
+	for _, enemy in ipairs(J.GetNearbyHeroes(bot, 1599, true, BOT_MODE_NONE)) do
+		if GetUnitToUnitDistance(enemy, ally) <= 700 then return true end
+	end
+	return false
+end
+
+local function ConsiderTeamHeal(bot, item)
+	local radius = math.min(1599, item:GetSpecialValueInt('feast_radius'))
+	local allies = J.GetNearbyHeroes(bot, radius, false, BOT_MODE_NONE)
+	local heal = item:GetSpecialValueInt('feast_heal_amount')
+	local total, recipients = 0, 0
+	-- 按实际缺血计算群疗收益，思兼效果尚在的目标本次不会回血。
+	for i = 0, #allies do
+		local ally = i == 0 and bot or allies[i]
+		if (i == 0 or ally ~= bot) and Space.Ally(bot, ally) and not ally:IsInvulnerable()
+			and not ally:HasModifier(healLock) and GetUnitToUnitDistance(bot, ally) <= radius then
+			local health, maxHealth = ally:GetHealth(), ally:GetMaxHealth()
+			local effective = math.min(maxHealth-health, heal+maxHealth*0.1)
+			if effective >= 100 then
+				if health <= maxHealth*0.40 and EnemyNearAlly(bot, ally) then return true end
+				total, recipients = total+effective, recipients+1
+				if total >= 400 and recipients >= 2 then return true end
+			end
+		end
+	end
+	return false
+end
+
+local function UseTeamRescue(bot)
+	local heal = IsItemAvailable('item_hakurei_ticket')
+	if heal and heal:IsFullyCastable() and ConsiderTeamHeal(bot, heal) then return UseNoTarget(bot, heal, 'team_heal') end
+	local umbrella = IsItemAvailable('item_flower_umbrella')
+	if umbrella and umbrella:IsFullyCastable() and ConsiderFlowerUmbrella(bot, umbrella) then
+		return UseNoTarget(bot, umbrella, 'team_physical_shield')
+	end
+	return false
+end
+
+local function UseDamageProtection(bot)
+	local trinity = IsItemAvailable('item_trinity')
+	if trinity and not bot:HasModifier('modifier_item_trinity_active_shield') and ConsiderItemShield(trinity) > 0 then
+		return UseNoTarget(bot, trinity, 'trinity_shield')
+	end
+	local jump = IsItemAvailable('item_nb9ball') or IsItemAvailable('item_wanmeitiaoyuezhuangzhi')
+	if jump == nil or not jump:IsFullyCastable() or not J.IsSeriouslyRetreating(bot) or bot:IsRooted()
+		or Space.NoDisplacement(bot) or bot:HasModifier('modifier_item_morenjingjuan_antiblink') then return false end
+	-- 用装备的实际位移上限找向家方向的安全落点，避免把服务端瞄准距离当成跳距。
+	local range = jump:GetSpecialValueInt(jump:GetName() == 'item_nb9ball' and 'AbilityCastRange' or 'distance')
+	local home = GetShopLocation(bot:GetTeam(), SHOP_HOME)
+	local distance = math.min(range-1, GetUnitToLocationDistance(bot, home))
+	if distance < 250 then return false end
+	local landing = Space.Toward(bot:GetLocation(), home, distance, 0)
+	local space = Space.Read(bot)
+	if #space.enemies == 0 or not Space.SafePoint(space, landing, 650) then return false end
+	Actions.Protect(bot, jump, 0.15)
+	bot:Action_UseAbilityOnLocation(jump, landing)
+	Actions.NoteIssued(bot, 'ability', nil, landing)
+	if Trace.ENABLED then
+		pcall(Trace.FinalSite, bot, jump, 'ability_item_usage_grimstroke.lua:retreat_jump', 'Action_UseAbilityOnLocation', landing, nil, 'retreat_jump')
+	end
+	return true
+end
+
+local function UseThirdEyes(bot)
+	local eyes = IsItemAvailable('item_third_eyes')
+	if eyes == nil then return false end
+	-- 心眼用于对线压制，已有减疗或需要走近施法的目标交回原战斗逻辑。
+	local desire, target = ConsiderItemXinYan(eyes)
+	if desire <= 0 or not Space.Visible(target) or target:HasModifier('modifier_item_third_eyes_debuff')
+		or GetUnitToUnitDistance(bot, target) > eyes:GetCastRange() then return false end
+	Actions.Protect(bot, eyes, 0.15)
+	bot:Action_UseAbilityOnEntity(eyes, target)
+	Actions.NoteIssued(bot, 'ability', target)
+	if Trace.ENABLED then
+		pcall(Trace.FinalSite, bot, eyes, 'ability_item_usage_grimstroke.lua:third_eyes', 'Action_UseAbilityOnEntity', target, nil, 'third_eyes')
+	end
+	return true
+end
+
+local function ConsiderFlute(bot, item)
+	local radius = math.min(1599, item:GetSpecialValueInt('effect_radius'))
+	local pressured = bot:WasRecentlyDamagedByAnyHero(1.5) and 1 or 0
+	for _, ally in ipairs(bot:GetNearbyHeroes(radius, false, BOT_MODE_NONE)) do
+		if ally ~= bot and Space.Ally(bot, ally) and not ally:HasModifier('modifier_item_bone_flute_play_buff') then
+			local target = ally:GetAttackTarget()
+			if ally:WasRecentlyDamagedByAnyHero(1.5) or (J.CanBeAttacked(target) and target:IsHero()
+				and target:GetTeam() ~= ally:GetTeam() and GetUnitToUnitDistance(ally, target) <= ally:GetAttackRange()+120) then
+				pressured = pressured+1
+			end
+		end
+	end
+	return pressured >= 2 or (pressured >= 1 and J.IsRetreating(bot))
+end
+
+local function UseUtility(bot)
+	local cloak = IsItemAvailable('item_zun_glasses')
+	if cloak and ConsiderItemDouPeng(cloak) > 0 then return UseNoTarget(bot, cloak, 'magic_shield') end
+
+	local flute = IsItemAvailable('item_bone_flute')
+	if flute and flute:IsFullyCastable() and ConsiderFlute(bot, flute) then return UseNoTarget(bot, flute, 'team_escape') end
+	local wings = IsItemAvailable('item_mystia_wings')
+	if wings and J.IsRetreating(bot) and ConsiderItemSpeed(wings) > 0 then return UseNoTarget(bot, wings, 'wings_escape') end
+
+	local broom = IsItemAvailable('item_horse_red')
+	if broom and broom:IsFullyCastable() and bot:GetHealth()/bot:GetMaxHealth() < 0.8
+		and bot:TimeSinceDamagedByAnyHero() >= 2.5 and #bot:GetNearbyHeroes(600, true, BOT_MODE_NONE) == 0 then
+		return UseNoTarget(bot, broom, 'recover')
+	end
+	return false
+end
 
 function AbilityUsageThink()
-	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
-	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
-
-	if not IsBotAwake() then return end
-
-	MyItemUsageThink()
+	local bot = GetBot()
+	if bot == nil or Combat.RecallProtected(bot) then return end
+	-- 紧急中立与TP的既有生命周期先完成，普通资源动作放在救援和作战之后。
+	if ConsiderNeutralEmergencyItems(bot, nil, type(ItemUsageThink) ~= 'function') then return end
+	if not IsBotAwake(bot, true) or J.CanNotUseAction(bot) then return end
+	if not bot:IsSilenced() and Combat.TryRecall(bot) then return end
+	local profile = Profile.GetProfile(bot)
+	if not bot:IsMuted() then
+		if UseRescue(bot) then return end
+		if profile == Profile.SUPPORT and UseTeamRescue(bot) then return end
+		if profile == Profile.DAMAGE and UseDamageProtection(bot) then return end
+	end
+	if not bot:IsSilenced() and Combat.TryFight(bot) then return end
+	if not bot:IsMuted() then
+		if profile == Profile.DAMAGE and UseThirdEyes(bot) then return end
+		if UseUtility(bot) then return end
+	end
 	if ConsiderNeutralItems() then return end
-
-
-	local npcBot = GetBot()
-
-	-- Check if we're already using an ability
-	if ( npcBot:IsSilenced() or npcBot:IsUsingAbility() ) then return end
-
-	ability01 = npcBot:GetAbilityByName( "ability_thdots_seiga01" )
-	ability02 = npcBot:GetAbilityByName( "ability_thdots_seiga02" )
-	ability03 = npcBot:GetAbilityByName( "ability_thdots_seiga03" )
-	ability04 = npcBot:GetAbilityByName( "ability_thdots_seiga04" )
-	abilityEx = npcBot:GetAbilityByName( "ability_thdots_seigaEx" )
-
-	-- Consider using each ability
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySeiga01") end; cast01Desire, cast01Target = ConsiderAbilitySeiga01(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast01Desire", "ConsiderAbilitySeiga01") end
-	if ( cast01Desire > 0 )
-	then
-		npcBot:Action_UseAbilityOnEntity( ability01 , cast01Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability01, "ability_item_usage_grimstroke.lua:AbilityUsageThink:79", "Action_UseAbilityOnEntity", cast01Target, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast01Desire", nil) end) end
-		return
-	end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySeiga02") end; cast02Desire, cast02Target = ConsiderAbilitySeiga02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilitySeiga02") end
-	if ( cast02Desire > 0 )
-	then
-		npcBot:Action_UseAbilityOnEntity( ability02 , cast02Target ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_grimstroke.lua:AbilityUsageThink:86", "Action_UseAbilityOnEntity", cast02Target, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast02Desire", nil) end) end
-		return
-	end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySeiga03") end; cast03Desire, cast03Target = ConsiderAbilitySeiga03(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast03Desire", "ConsiderAbilitySeiga03") end
-	if ( cast03Desire > 0 )
-	then
-		npcBot:Action_UseAbilityOnEntity( ability03, cast03Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability03, "ability_item_usage_grimstroke.lua:AbilityUsageThink:93", "Action_UseAbilityOnEntity", cast03Target, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast03Desire", nil) end) end
-		return
-	end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySeiga04") end; cast04Desire, cast04Target = ConsiderAbilitySeiga04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilitySeiga04") end
-	if ( cast04Desire > 0 )
-	then
-		npcBot:Action_UseAbilityOnEntity( ability04 , cast04Target); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_grimstroke.lua:AbilityUsageThink:100", "Action_UseAbilityOnEntity", cast04Target, "ability_item_usage_grimstroke.lua:AbilityUsageThink:cast04Desire", nil) end) end
-		return
-	end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilitySeigaEx") end; castExDesire, castExLocation = ConsiderAbilitySeigaEx(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_grimstroke.lua:AbilityUsageThink:castExDesire", "ConsiderAbilitySeigaEx") end
-	if ( castExDesire > 0 )
-	then
-		npcBot:Action_UseAbilityOnLocation( abilityEx , castExLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, abilityEx, "ability_item_usage_grimstroke.lua:AbilityUsageThink:107", "Action_UseAbilityOnLocation", castExLocation, "ability_item_usage_grimstroke.lua:AbilityUsageThink:castExDesire", nil) end) end
-		return
-	end
-
-	-- 原有决策自然结束后才补充无人管理的对策物品；所有提前返回保持原义。
 	ConsiderSharedCounterplayItems()
-end
-
-----------------------------------------------------------------------------------------------------
-
-function CanCastSeiga01OnTarget( npcTarget )
-	return IsValidCastTarget(npcTarget, true, false)
-end
-
-function CanCastSeiga02OnTarget( npcTarget )
-	return IsValidCastTarget(npcTarget, true, false)
-end
-
-function CanCastSeiga03OnTarget( npcTarget )
-	return IsValidCastTarget(npcTarget, true, false)
-end
-
-function CanCastSeiga04OnTarget( npcTarget )
-	return IsValidCastTarget(npcTarget, true, false)
-end
-
-function CanCastSeigaExOnTarget( npcTarget )
-	return IsValidCastTarget(npcTarget, true, false)
-end
-----------------------------------------------------------------------------------------------------
-
-function ConsiderAbilitySeiga01()
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not ability01:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga01", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga01:143") end; return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-	local nCastRange = 800
-	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, false, BOT_MODE_NONE )
-	for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-	do
-		if ( CanCastSeiga01OnTarget( npcFriend ) and
-			( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5 or
-			npcFriend:WasRecentlyDamagedByAnyHero( 1.0 ) or
-			IsUnderAttack( npcFriend )))
-		then
-			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga01", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga01:155") end; return BOT_ACTION_DESIRE_HIGH, npcFriend
-		end
-	end
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga01", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga01:158") end; return BOT_ACTION_DESIRE_NONE, nil
-end
-
-----------------------------------------------------------------------------------------------------
-
-function ConsiderAbilitySeiga02()
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not ability02:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga02", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga02:170") end; return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-	local nCastRange = 800
-	local tableNearbyFriendlyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, false, BOT_MODE_NONE )
-	for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
-	do
-		if ( CanCastSeiga02OnTarget( npcFriend ) and
-			( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5 or
-			npcFriend:WasRecentlyDamagedByAnyHero( 1.0 ) or
-			IsUnderAttack( npcFriend )))
-		then
-			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga02", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga02:182") end; return BOT_ACTION_DESIRE_HIGH, npcFriend
-		end
-	end
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga02", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga02:185") end; return BOT_ACTION_DESIRE_NONE, nil
-end
-
-
-----------------------------------------------------------------------------------------------------
-
-function ConsiderAbilitySeiga03()
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not ability03:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga03", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga03:198") end; return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-	local nCastRange = 800
-
-		local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange + 100, true, BOT_MODE_NONE )
-		for _,npcEnemy in pairs( tableNearbyEnemyHeroes )
-		do
-			if ( npcBot:GetTarget() == npcEnemy and CanCastSeiga03OnTarget( npcEnemy ) and not IsPossibleIllusion(npcEnemy) )
-			then
-				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga03", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga03:208") end; return BOT_ACTION_DESIRE_VERYHIGH, npcEnemy
-			end
-		end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga03", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga03:212") end; return BOT_ACTION_DESIRE_NONE, nil
-end
-
-----------------------------------------------------------------------------------------------------
-
-function ConsiderAbilitySeiga04()
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not ability04:IsFullyCastable() )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga04", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga04:224") end; return BOT_ACTION_DESIRE_NONE, nil
-	end
-
-
-
-	for _,npcFriend in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES))
-	do
-		if ( npcFriend~=nil )
-		then
-			if ( npcFriend:IsAlive() and not IsPossibleIllusion(npcFriend) )
-			then
-				if ( CanCastSeiga04OnTarget( npcFriend ) and npcFriend:GetHealth() < npcFriend:GetMaxHealth()*0.3 and
-					( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5 or
-					npcFriend:WasRecentlyDamagedByAnyHero( 1.0 ) or
-					IsUnderAttack( npcFriend )))
-				then
-					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga04", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga04:240") end; return BOT_ACTION_DESIRE_HIGH, npcFriend
-				end
-			end
-		end
-	end
-
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeiga04", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeiga04:246") end; return BOT_ACTION_DESIRE_NONE, nil
-
-end
-
-----------------------------------------------------------------------------------------------------
-
-function ConsiderAbilitySeigaEx()
-
-	local npcBot = GetBot()
-
-	-- Make sure it's castable
-	if ( not abilityEx:IsFullyCastable() or IsYugi04NoDisplacementActive(npcBot) )
-	then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeigaEx", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeigaEx:259") end; return BOT_ACTION_DESIRE_NONE, 0
-	end
-
-	-- Get some of its values
-	local nCastRange = 1000
-
-	--[[
-	--------------------------------------
-	-- Mode based usage
-	--------------------------------------
-
-	if ( npcBot:GetActiveMode() == BOT_MODE_ATTACK or
-		 npcBot:GetActiveMode() == BOT_MODE_ROAM or
-		 npcBot:GetActiveMode() == BOT_MODE_TEAM_ROAM or
-		 npcBot:GetActiveMode() == BOT_MODE_GANK or
-		 npcBot:GetActiveMode() == BOT_MODE_DEFEND_ALLY ) 
-	then
-		local npcTarget = npcBot:GetTarget()
-		
-		if npcTarget ~= nil and not IsPossibleIllusion(npcTarget) then
-			local disT = GetUnitToUnitDistance( npcBot, npcBot:GetTarget())
-			local dimin = 500
-			local dimax = 500 + nCastRange
-			if disT > dimin and disT < dimax then
-				print('seiga 5 2')
-				return BOT_ACTION_DESIRE_HIGH, npcTarget:GetLocation()
-			end
-		end
-	end
-	--]]
-
-	if (IsRetreating(npcBot, 'ability_thdots_seigaEx') and npcBot:GetHealth() < npcBot:GetMaxHealth()*0.3) then
-		local v_shop = GetShopLocation(npcBot:GetTeam(),SHOP_HOME)
-		local v_target = - npcBot:GetLocation() + v_shop
-		local dis = GetUnitToLocationDistance( npcBot,v_shop)
-		local v_final = v_target/dis * nCastRange + npcBot:GetLocation()
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeigaEx", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeigaEx:295") end; return BOT_ACTION_DESIRE_HIGH, v_final
-	end
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilitySeigaEx", "ability_item_usage_grimstroke.lua:ConsiderAbilitySeigaEx:297") end; return BOT_ACTION_DESIRE_NONE, 0
 end
 

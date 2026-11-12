@@ -375,14 +375,14 @@ function J.GetStickyTarget(bot, stickyKey, candidate, holdInterval, maxDistance)
 	return nil
 end
 
-function J.ActionAttackUnit(bot, actionName, target, once, interval)
-	local accepted, issued = ActionIntent.Attack(bot, target, once)
+function J.ActionAttackUnit(bot, actionName, target, once, interval, credential)
+	local accepted, issued = ActionIntent.Attack(bot, target, once, credential and credential.owner, credential)
 	if issued then IncrementActionPressure(bot, 'Action_AttackUnit') end
 	return accepted
 end
 
 local SkillMovement = nil
-function J.ActionMoveToLocation(bot, actionName, vLoc, interval, distance, validateStep, feedback)
+function J.ActionMoveToLocation(bot, actionName, vLoc, interval, distance, validateStep, feedback, credential)
 	-- 可选诊断接收表，不改变旧调用者的布尔返回值与动作策略。
 	if feedback then feedback.accepted,feedback.issued,feedback.reason = false,false,nil end
 	if vLoc == nil then
@@ -405,7 +405,7 @@ function J.ActionMoveToLocation(bot, actionName, vLoc, interval, distance, valid
 			return false
 		end
 	end
-	local accepted, issued = ActionIntent.Move(bot, vLoc, kind=='detour' and 24 or distance, 'move', force)
+	local accepted, issued = ActionIntent.Move(bot, vLoc, kind=='detour' and 24 or distance, 'move', force, credential and credential.owner, credential)
 	if feedback then
 		feedback.accepted,feedback.issued,feedback.location,feedback.route = accepted,issued,vLoc,kind
 		feedback.reason = accepted and 'accepted' or 'action_submit_rejected'
@@ -415,8 +415,8 @@ function J.ActionMoveToLocation(bot, actionName, vLoc, interval, distance, valid
 	return accepted
 end
 
-function J.ActionAttackMove(bot, actionName, vLoc, interval, distance)
-	local accepted, issued = ActionIntent.Move(bot, vLoc, distance, 'attack_move')
+function J.ActionAttackMove(bot, actionName, vLoc, interval, distance, credential)
+	local accepted, issued = ActionIntent.Move(bot, vLoc, distance, 'attack_move', false, credential and credential.owner, credential)
 	if issued then IncrementActionPressure(bot, 'Action_AttackMove') end
 	return accepted
 end
@@ -462,7 +462,6 @@ end
 
 function J.GetTeamFightLocation( bot )
 	local team = GetTeam()
-	local targetLocation = nil
 	local numPlayer = GetTeamPlayers( team )
 	for i = 1, #numPlayer
 	do
@@ -472,12 +471,18 @@ function J.GetTeamFightLocation( bot )
 			and J.GetEnemyCount( member, 1400 ) >= 2
 		then
 			local allyList = J.GetSpecialModeAllies( member, 1400, BOT_MODE_ATTACK )
-			targetLocation = J.GetCenterOfUnits( allyList )
-			break
+			-- 以附近存活的进攻队友取中心；空列表继续查找，避免把地图原点当成 TP 目标。
+			if #allyList > 0 then
+				local sum = Vector( 0, 0, 0 )
+				for _, ally in ipairs( allyList ) do
+					sum = sum + ally:GetLocation()
+				end
+				return sum / #allyList
+			end
 		end
 	end
 
-	return targetLocation
+	return nil
 
 end
 
@@ -507,6 +512,11 @@ function J.IsAttacking( bot )
 end
 
 function J.IsRetreating( bot, abilityName, options )
+
+	-- 两条撤退判断分支都只查询有效的同队句柄。
+	if bot == nil or bot:IsNull() or bot:GetTeam() ~= GetTeam() then
+		return false
+	end
 
 	if abilityName ~= nil then
 		return J.Retreat.ShouldUseAbility(bot, abilityName, options)

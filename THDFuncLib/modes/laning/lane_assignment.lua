@@ -20,11 +20,11 @@ local POSITION_NAMES = {
 	LaneAssignment.POSITION_HARD_SUPPORT,
 }
 
--- 先保留标准五位置，再按队伍规模补齐三路人数。
+-- 每增加三人先补两条边路，最后补中路；五人保持双边路各二人、中路一人。
 local SLOT_SEQUENCE = {
-	{position = LaneAssignment.POSITION_MID, laneRole = "mid"},
 	{position = LaneAssignment.POSITION_SAFE_CORE, laneRole = "safe"},
 	{position = LaneAssignment.POSITION_OFF_CORE, laneRole = "off"},
+	{position = LaneAssignment.POSITION_MID, laneRole = "mid"},
 	{position = LaneAssignment.POSITION_HARD_SUPPORT, laneRole = "safe"},
 	{position = LaneAssignment.POSITION_SOFT_SUPPORT, laneRole = "off"},
 	{position = LaneAssignment.POSITION_MID, laneRole = "mid"},
@@ -69,6 +69,7 @@ local runtimeState = {
 	cachedDetails = nil,
 	lastPrintedFingerprint = nil,
 	testMode = false,
+	ignoreHumans = false,
 }
 
 local reportedAuditErrors = {}
@@ -161,9 +162,9 @@ function LaneAssignment.GetPositionSlots(count)
 		local source = SLOT_SEQUENCE[index]
 		if source == nil then
 			local extra = (index - #SLOT_SEQUENCE - 1) % 3
-			if extra == 0 then source = {position = LaneAssignment.POSITION_MID, laneRole = "mid"}
-			elseif extra == 1 then source = {position = LaneAssignment.POSITION_SAFE_CORE, laneRole = "safe"}
-			else source = {position = LaneAssignment.POSITION_OFF_CORE, laneRole = "off"} end
+			if extra == 0 then source = {position = LaneAssignment.POSITION_SAFE_CORE, laneRole = "safe"}
+			elseif extra == 1 then source = {position = LaneAssignment.POSITION_OFF_CORE, laneRole = "off"}
+			else source = {position = LaneAssignment.POSITION_MID, laneRole = "mid"} end
 		end
 		result[index] = CopySlot(source)
 	end
@@ -249,30 +250,38 @@ local function SetMaskBit(mask, index, powers)
 	return mask + powers[index]
 end
 
-local function MatchPlayers(players, slots, scoreMatrix)
+local function MatchPlayers(players, slots, scoreMatrix, midPriorities)
 	local count = #players
 	local powers = {}
 	for index = 1, count do powers[index] = 2 ^ (index - 1) end
 	local memo = {}
 
 	local function Solve(playerIndex, mask)
-		if playerIndex > count then return 0 end
+		if playerIndex > count then return 0, 0 end
 		local key = tostring(playerIndex) .. ":" .. tostring(mask)
-		if memo[key] ~= nil then return memo[key].score end
+		if memo[key] ~= nil then return memo[key].score, memo[key].midPriority end
 		local bestScore = -math.huge
+		local bestMidPriority = -math.huge
 		local bestSlot = nil
 		for slotIndex = 1, count do
 			if not IsMaskBitSet(mask, slotIndex, powers) then
-				local candidate = scoreMatrix[playerIndex][slotIndex]
-					+ Solve(playerIndex + 1, SetMaskBit(mask, slotIndex, powers))
-				if candidate > bestScore then
+				local remainingScore, remainingMidPriority
+					= Solve(playerIndex + 1, SetMaskBit(mask, slotIndex, powers))
+				local candidate = scoreMatrix[playerIndex][slotIndex] + remainingScore
+				local midPriority = remainingMidPriority
+				if slots[slotIndex].laneRole == "mid" then
+					midPriority = midPriority + midPriorities[playerIndex]
+				end
+				-- 先保证全队岗位适配；同分时让边路替代损失较小的中单让位。
+				if candidate > bestScore or (candidate == bestScore and midPriority > bestMidPriority) then
 					bestScore = candidate
+					bestMidPriority = midPriority
 					bestSlot = slotIndex
 				end
 			end
 		end
-		memo[key] = {score = bestScore, slot = bestSlot}
-		return bestScore
+		memo[key] = {score = bestScore, midPriority = bestMidPriority, slot = bestSlot}
+		return bestScore, bestMidPriority
 	end
 
 	Solve(1, 0)
@@ -310,7 +319,7 @@ function LaneAssignment.BuildAssignments(context)
 				details[playerIndex] = botDetails[botIndex]
 				botIndex = botIndex + 1
 			else
-				-- 测试观战者保留队伍槽位，但不消耗 Bot 的分路容量。
+				-- 观战者保留队伍槽位，但不消耗 Bot 的分路容量。
 				local lane = fallback[playerIndex] or LANE_MID
 				assignments[playerIndex] = lane
 				details[playerIndex] = {
@@ -321,7 +330,7 @@ function LaneAssignment.BuildAssignments(context)
 					laneRole = LaneAssignment.GetLaneRole(context.team, lane),
 					lane = lane,
 					score = 0,
-					scoreSource = "lane_test",
+					scoreSource = context.ignoreHumanSource or "lane_test",
 					customHero = nil,
 					observed = false,
 					ignored = true,
@@ -335,23 +344,29 @@ function LaneAssignment.BuildAssignments(context)
 	local slots = LaneAssignment.BuildSlotsForCapacities(capacities)
 	local scoreMatrix = {}
 	local heroScores = {}
+	local midPriorities = {}
 	local generatedData = {}
 	local scoreSources = {}
 	for playerIndex, player in ipairs(players) do
 		heroScores[playerIndex], generatedData[playerIndex], scoreSources[playerIndex]
 			= LaneAssignment.GetHeroScores(player.heroName, player.profile)
 		scoreMatrix[playerIndex] = {}
+		local bestSideScore = nil
 		for slotIndex, slot in ipairs(slots) do
 			local score = heroScores[playerIndex][slot.position] or 0
+			-- 只比较本局存在的边路岗位，真人站线奖励不参与英雄适配评分。
+			if slot.laneRole ~= "mid" then bestSideScore = math.max(bestSideScore or score, score) end
 			if player.observedLaneRole ~= nil then
 				if player.observedLaneRole == slot.laneRole then score = score + OBSERVED_LANE_SCORE
 				else score = WRONG_OBSERVED_LANE_SCORE end
 			end
 			scoreMatrix[playerIndex][slotIndex] = score
 		end
+		local midScore = heroScores[playerIndex].mid or 0
+		midPriorities[playerIndex] = midScore - (bestSideScore or midScore)
 	end
 
-	local matching = MatchPlayers(players, slots, scoreMatrix)
+	local matching = MatchPlayers(players, slots, scoreMatrix, midPriorities)
 	local assignments = {}
 	local details = {}
 	for playerIndex, slotIndex in ipairs(matching) do
@@ -375,10 +390,18 @@ function LaneAssignment.BuildAssignments(context)
 	return assignments, details
 end
 
-function LaneAssignment.BuildFallback(team, count)
+function LaneAssignment.BuildFallback(team, count, ignoredPlayerIndex)
 	local assignments = {}
-	for index, slot in ipairs(LaneAssignment.GetPositionSlots(count)) do
-		assignments[index] = LaneAssignment.GetLaneForRole(team, slot.laneRole)
+	local slots = LaneAssignment.GetPositionSlots(count - (ignoredPlayerIndex ~= nil and 1 or 0))
+	local slotIndex = 1
+	for index = 1, count do
+		-- 后备分路也保留原表下标；观战槽位不推进 Bot 的岗位序列。
+		if index == ignoredPlayerIndex then
+			assignments[index] = LaneAssignment.GetLaneForRole(team, "safe")
+		else
+			assignments[index] = LaneAssignment.GetLaneForRole(team, slots[slotIndex].laneRole)
+			slotIndex = slotIndex + 1
+		end
 	end
 	return assignments
 end
@@ -440,8 +463,29 @@ local function GetBotProfile(member)
 	return SafeCall(nil, function() return BotProfile.GetProfile(member) end)
 end
 
-local function BuildFingerprint(team, players, locked, testMode)
-	local values = {tostring(team), locked and "locked" or "open", testMode and "test" or "normal"}
+function LaneAssignment.GetSoloObserverIndex(team, playerIDs)
+	if team ~= TEAM_RADIANT then return nil end
+	playerIDs = playerIDs or SafeCall(nil, function() return GetTeamPlayers(team) end)
+	if type(playerIDs) ~= "table" then return nil end
+	local observerIndex = nil
+	-- 仅 PID 0 是真人的天辉观战情形；两队任意其他真人都会恢复正常人数统计。
+	for index, playerID in ipairs(playerIDs) do
+		local isBot = SafeCall(nil, function() return IsPlayerBot(playerID) end)
+		if isBot == false and playerID == 0 then observerIndex = index
+		elseif isBot ~= true then return nil end
+	end
+	if observerIndex == nil then return nil end
+	local direPlayers = SafeCall(nil, function() return GetTeamPlayers(TEAM_DIRE) end)
+	if type(direPlayers) ~= "table" then return nil end
+	for _, playerID in ipairs(direPlayers) do
+		if SafeCall(false, function() return IsPlayerBot(playerID) end) ~= true then return nil end
+	end
+	return observerIndex
+end
+
+local function BuildFingerprint(team, players, locked, testMode, ignoreHumans)
+	local values = {tostring(team), locked and "locked" or "open", testMode and "test" or "normal",
+		ignoreHumans and "humans_ignored" or "humans_counted"}
 	for index, player in ipairs(players) do
 		table.insert(values, table.concat({
 			tostring(index),
@@ -462,7 +506,7 @@ local function LaneName(lane)
 	return tostring(lane)
 end
 
-local function PrintAssignments(team, details, locked, testMode)
+local function PrintAssignments(team, details, locked, testMode, ignoreHumans)
 	local values = {}
 	for index, detail in ipairs(details) do
 		table.insert(values, string.format(
@@ -482,6 +526,7 @@ local function PrintAssignments(team, details, locked, testMode)
 	end
 	print("[BOT][LaneAssign] team=" .. tostring(team) .. " locked=" .. tostring(locked)
 		.. " test=" .. tostring(testMode)
+		.. " ignore_humans=" .. tostring(ignoreHumans)
 		.. " " .. table.concat(values, "; "))
 end
 
@@ -502,6 +547,7 @@ function LaneAssignment.ResetRuntimeState()
 	runtimeState.cachedDetails = nil
 	runtimeState.lastPrintedFingerprint = nil
 	runtimeState.testMode = false
+	runtimeState.ignoreHumans = false
 end
 
 function LaneAssignment.UpdateLaneAssignments()
@@ -509,8 +555,11 @@ function LaneAssignment.UpdateLaneAssignments()
 	local playerIDs = GetTeamPlayers(team) or {}
 	local now = SafeCall(-90, function() return DotaTime() end)
 	local testMode = LaneAssignment.IsTestMode(team)
-	if runtimeState.testMode ~= testMode then
+	local observerIndex = LaneAssignment.GetSoloObserverIndex(team, playerIDs)
+	local ignoreHumans = testMode or observerIndex ~= nil
+	if runtimeState.testMode ~= testMode or runtimeState.ignoreHumans ~= ignoreHumans then
 		runtimeState.testMode = testMode
+		runtimeState.ignoreHumans = ignoreHumans
 		runtimeState.finalized = false
 		runtimeState.cachedFingerprint = nil
 	end
@@ -525,7 +574,7 @@ function LaneAssignment.UpdateLaneAssignments()
 		local member = SafeCall(nil, function() return GetTeamMember(index) end)
 		local observedLane = runtimeState.observations[playerID] ~= nil
 			and runtimeState.observations[playerID].confirmed or nil
-		if not testMode and not runtimeState.locked and not isBot and now >= HUMAN_OBSERVE_START then
+		if not ignoreHumans and not runtimeState.locked and not isBot and now >= HUMAN_OBSERVE_START then
 			observedLane = LaneAssignment.UpdateHumanObservation(
 				runtimeState.observations,
 				playerID,
@@ -538,27 +587,28 @@ function LaneAssignment.UpdateLaneAssignments()
 			heroName = heroName,
 			isBot = isBot,
 			profile = isBot and GetBotProfile(member) or nil,
-			observedLaneRole = LaneAssignment.GetLaneRole(team, observedLane),
+			observedLaneRole = not ignoreHumans and LaneAssignment.GetLaneRole(team, observedLane) or nil,
 		})
 	end
 
-	local fingerprint = BuildFingerprint(team, players, runtimeState.locked, testMode)
+	local fingerprint = BuildFingerprint(team, players, runtimeState.locked, testMode, ignoreHumans)
 	if runtimeState.cachedFingerprint ~= fingerprint then
 		local assignments, details = LaneAssignment.BuildAssignments({
 			team = team,
 			players = players,
-			ignoreHumans = testMode,
+			ignoreHumans = ignoreHumans,
+			ignoreHumanSource = testMode and "lane_test" or "solo_pid0_observer",
 		})
 		runtimeState.cachedFingerprint = fingerprint
 		runtimeState.cachedAssignments = assignments
 		runtimeState.cachedDetails = details
 		if runtimeState.lastPrintedFingerprint ~= fingerprint then
-			PrintAssignments(team, details, runtimeState.locked, testMode)
+			PrintAssignments(team, details, runtimeState.locked, testMode, ignoreHumans)
 			runtimeState.lastPrintedFingerprint = fingerprint
 		end
 	end
 	if runtimeState.locked then runtimeState.finalized = true end
-	return runtimeState.cachedAssignments or LaneAssignment.BuildFallback(team, #playerIDs)
+	return runtimeState.cachedAssignments or LaneAssignment.BuildFallback(team, #playerIDs, observerIndex)
 end
 
 function LaneAssignment.GetAssignedPosition(bot)

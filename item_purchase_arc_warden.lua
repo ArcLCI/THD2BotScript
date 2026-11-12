@@ -1,34 +1,20 @@
+require(GetScriptDirectory()..'/thd2_item_purchase')
 
-require(GetScriptDirectory() ..  "/thd2_item_purchase")
-
-
-local tableItemsToBuy = {
-	"item_horse_red",
-	"item_bagua",
-	"item_pomojinlingli",
-	"item_horse_king_compressor",
-	"item_recipe_horse_king",
-	"item_zaiezhizhurenxing",
-	"item_xuenvdeweijin",
-	"item_loneliness"
+-- 固定damage路线；组件展开、购买进度、背包腾挪及重试全部交给共享框架。
+local tableItemsToBuy={
+    'item_broom',                  -- 魔法使扫把
+    'item_nuclear_stick',          -- 速融的核融合棒
+    'item_recipe_gap_creator',     -- 复用扫把升级八云隙间发生器
+    'item_bagua',                  -- 迷你八卦炉
+    'item_sss',                    -- 七星剑，三位一体只选这一件前置
+    'item_dragon_star',            -- 龙星，先补持续解控再做昂贵终装
+    'item_recipe_trinity',         -- 复用七星剑，不展开默认饕餮叉勺路线
+    'item_wanmeitiaoyuezhuangzhi',  -- 完美跳跃装置
+    'item_horse_king',             -- 炽热彗星，与已有隙间/完美跳自动合成牛逼跳
+    'item_tsundere',               -- 亡灵送行提灯，合并跳跃组件腾格后完成第六件
 }
-
-----------------------------------------------------------------------------------------------------
-
-local seed_id = nil
-local next_purchase = -1
-
+local seed_id=nil
 function ItemPurchaseThink()
-	if seed_id == nil then
-		seed_id = RandomInt(1,999999999)
-	end
-	local npcBot = GetBot()
-	local randIndex = RandomInt(1,3)
-	local tableEdible = {"item_mushroom_pie_immediate","item_mushroom_kebab_immediate","item_mushroom_soup_immediate"}
-	if DotaTime() > 0 and next_purchase > 0 and GetEquipmentMaxNum(tableItemsToBuy) < next_purchase then
-		table.insert(tableItemsToBuy,tableEdible[2])
-	end
-	next_purchase = ConsiderItemPurchase(tableItemsToBuy,seed_id)
+    if seed_id==nil then seed_id=RandomInt(1,999999999) end
+    ConsiderItemPurchase(tableItemsToBuy,seed_id)
 end
-
-----------------------------------------------------------------------------------------------------

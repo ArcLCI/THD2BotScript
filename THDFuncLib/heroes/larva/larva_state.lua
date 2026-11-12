@@ -1,4 +1,4 @@
--- 拉尔瓦R3：施法限制前置，撤退Q保留安全补降窗口；途中技能仍归同一生命周期入口。
+-- 拉尔瓦R4：补齐禁位移状态，撤退降落统一收益门槛；远落点仅容忍短暂失视。
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Profile=require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
 local Control=require(GetScriptDirectory()..'/THDFuncLib/control_advice')
@@ -24,7 +24,7 @@ local function State(bot)
 end
 local function Log(bot,event,reason,detail)
     local s=State(bot)
-    print(string.format('[BOT][Larva] revision=R3 pid=%d t=%.3f event=%s phase=%s reason=%s %s',
+    print(string.format('[BOT][Larva] revision=R4 pid=%d t=%.3f event=%s phase=%s reason=%s %s',
         bot:GetPlayerID(),Now(),event,s.flight and s.flight.purpose or s.follow and 'follow' or 'ordinary',reason or 'none',detail or ''))
 end
 local function Special(a,key,fallback)
@@ -103,9 +103,9 @@ local function Context(bot)
     s.context=c
     return c
 end
-local function PointSafe(bot,c,point,reference)
-    if not IsLocationVisible(point) then return false,'point_hidden' end
-    if not IsRadiusVisible(point,160) then return false,'radius_hidden' end
+local function PointSafe(bot,c,point,reference,allowHidden)
+    if not allowHidden and not IsLocationVisible(point) then return false,'point_hidden' end
+    if not allowHidden and not IsRadiusVisible(point,160) then return false,'radius_hidden' end
     if not IsLocationPassable(point) then return false,'unpassable' end
     -- 飞行维持使用起点地形，不能因当前运动位置改变而更换高度比较基准。
     if GetHeightLevel(reference or bot:GetLocation())~=GetHeightLevel(point) then return false,'height_mismatch' end
@@ -178,6 +178,12 @@ local function ClearPending(bot,s,p)
     if bot.THD_ActionProtection and bot.THD_ActionProtection.ability==p.handle then bot.THD_ActionProtection=nil end
     s.pending=nil
 end
+local function DisplacementRestriction(bot)
+    if bot:IsRooted() then return 'rooted' end
+    -- 2019 Bot API未提供TETHERED查询；经卷施加该状态而非ROOTED，须读取自身可见标记。
+    if bot:HasModifier('modifier_item_morenjingjuan_antiblink') then return 'tethered_moren' end
+    if IsYugi04NoDisplacementActive(bot) then return 'displacement_locked' end
+end
 local function CastRestriction(bot,a)
     if not bot:IsAlive() then return 'dead' end
     if bot:IsStunned() then return 'stunned' end
@@ -188,8 +194,7 @@ local function CastRestriction(bot,a)
         if a:IsItem() and bot:IsMuted() then return 'muted' end
         if not a:IsItem() and bot:IsSilenced() then return 'silenced' end
         if a:GetName()==Q or a:GetName()=='item_wanmeitiaoyuezhuangzhi' then
-            if bot:IsRooted() then return 'rooted' end
-            if IsYugi04NoDisplacementActive(bot) then return 'displacement_locked' end
+            return DisplacementRestriction(bot)
         end
     end
 end
@@ -198,9 +203,10 @@ local function CastDetail(bot,a)
     local valid=a~=nil and not a:IsNull()
     local active=bot:GetCurrentActiveAbility()
     local protection=bot.THD_ActionProtection
-    return string.format('ability=%s alive=%s stunned=%s hexed=%s nightmared=%s channeling=%s silenced=%s muted=%s rooted=%s hidden=%s activated=%s fully_castable=%s cooldown=%.3f mana=%.1f mana_cost=%.1f pending=%s pending_age=%.3f retry_remaining=%.3f same_frame=%s casting=%s using=%s active=%s active_phase=%s action=%d queued=%d protection_remaining=%.3f',
+    return string.format('ability=%s alive=%s stunned=%s hexed=%s nightmared=%s channeling=%s silenced=%s muted=%s rooted=%s tethered_moren=%s displacement_locked=%s hidden=%s activated=%s fully_castable=%s cooldown=%.3f mana=%.1f mana_cost=%.1f pending=%s pending_age=%.3f retry_remaining=%.3f same_frame=%s casting=%s using=%s active=%s active_phase=%s action=%d queued=%d protection_remaining=%.3f',
         valid and a:GetName() or 'missing',tostring(bot:IsAlive()),tostring(bot:IsStunned()),tostring(bot:IsHexed()),
         tostring(bot:IsNightmared()),tostring(bot:IsChanneling()),tostring(bot:IsSilenced()),tostring(bot:IsMuted()),tostring(bot:IsRooted()),
+        tostring(bot:HasModifier('modifier_item_morenjingjuan_antiblink')),tostring(IsYugi04NoDisplacementActive(bot)),
         tostring(valid and a:IsHidden()),tostring(valid and a:IsActivated()),tostring(valid and a:IsFullyCastable()),
         valid and a:GetCooldownTimeRemaining() or -1,bot:GetMana(),valid and a:GetManaCost() or -1,
         s.pending and s.pending.kind or 'none',s.pending and Now()-s.pending.at or -1,
@@ -415,7 +421,7 @@ local function EscapeRequired(bot,c,report)
 end
 local function JumpEscape(bot,c)
     local a=Item(bot,'item_wanmeitiaoyuezhuangzhi')
-    if bot:IsRooted() or IsYugi04NoDisplacementActive(bot) or not Ready(a) or not EscapeRequired(bot,c,false) then return false end
+    if not CanCast(bot,a,'jump_escape') or not EscapeRequired(bot,c,false) then return false end
     local point=EscapePoint(bot,c,Special(a,'distance',499)-25)
     return point~=nil and Submit(bot,a,'jump_escape',nil,point)
 end
@@ -426,6 +432,11 @@ local function QPoint(plan,progress)
     local right=Vector(axis.y,-axis.x,0)
     local theta=2*math.pi*progress
     return plan.origin+axis*(length*(1-math.cos(theta))*0.5)-right*(math.sin(theta)*plan.width*0.5)
+end
+local function EscapeGain(plan,point)
+    local length=G.Distance(plan.origin,plan.castPoint)
+    local offset,travel=plan.castPoint-plan.origin,point-plan.origin
+    return (travel.x*offset.x+travel.y*offset.y)/math.max(1,length),math.min(350,length*0.8)
 end
 local function QPlan(bot,a,castPoint,purpose,target,progress)
     local plan={origin=Copy(bot:GetLocation()),castPoint=Copy(castPoint),purpose=purpose,target=target,
@@ -450,12 +461,12 @@ local function LandingReach(bot)
     return math.max(220,bot:GetAttackRange()-60,w and w:GetLevel()>0 and Special(w,'radius',425)-60 or 0)
 end
 local function EntryFlight(f) return f and (f.purpose=='entry' or f.purpose=='chase') end
-local function EntrySafety(bot,c,goal,target,origin,admitting)
+local function EntrySafety(bot,c,goal,target,origin,admitting,allowHidden)
     local d={hp=HP(bot),retreat=c.retreat,serious=c.serious,mode=bot:GetActiveMode(),friends=1,support=0,
         enemies=Count(bot,c.enemies,goal,900,true),engaged=false,w=Ready(bot:GetAbilityByName(W)),r=Ready(bot:GetAbilityByName(R)),
         targetValid=SpellTarget(bot,target),targetDistance=Valid(target) and G.Distance(goal,target:GetLocation()) or -1}
-    d.pointSafe,d.pointGate=PointSafe(bot,c,goal,origin)
-    d.exit=Ready(Item(bot,'item_wanmeitiaoyuezhuangzhi'))
+    d.pointSafe,d.pointGate=PointSafe(bot,c,goal,origin,allowHidden)
+    d.exit=(Ready(Item(bot,'item_wanmeitiaoyuezhuangzhi')) and DisplacementRestriction(bot)==nil)
         or (G.Distance(origin,goal)>220 and SegmentSafe(bot,c,goal,origin,origin))
     for _,ally in ipairs(c.allies) do
         if ally~=bot and Friendly(bot,ally) and G.Distance(goal,ally:GetLocation())<=(admitting and 900 or 1000)
@@ -487,11 +498,36 @@ local function EntryAdmission(bot,c,plan)
         plan.purpose='chase';d.benefit=d.w and 'w_or_attack_chase' or 'attack_chase'
     else return false,'no_entry_benefit',d end
     plan.admission=d
+    plan.visibleGoal={point=Copy(plan.goal),at=Now()}
     return true,'admitted',d
 end
 local function EntryMaintain(bot,c,f,point)
     -- 不重做准入收益：途中W/R已消耗、队友换普攻目标或短暂受控均不能单独取消既定降落。
-    return EntrySafety(bot,c,point or f.goal,f.target,f.origin,false)
+    local goal=point or f.goal
+    local remote=point==nil and bot:HasModifier(DASH)
+    local pointVisible,radiusVisible=IsLocationVisible(goal),IsRadiusVisible(goal,160)
+    if remote and pointVisible and radiusVisible then f.visibleGoal={point=Copy(goal),at=Now()} end
+    local memo=f.visibleGoal
+    local matched=memo~=nil and G.Distance(memo.point,goal)<=1
+    local age=matched and Now()-memo.at or -1
+    -- 只维持近期已验证的远落点，最多0.65秒；新落点、近点和实际降落一律重新要求视野。
+    local grace=remote and not (pointVisible and radiusVisible) and matched and age<0.65
+        and G.Distance(bot:GetLocation(),goal)>300
+    local ok,gate,d=EntrySafety(bot,c,goal,f.target,f.origin,false,grace)
+    d.visibilityGrace=grace;d.visibilityAge=age;d.visibilityUntil=matched and memo.at+0.65 or Now()
+    d.pointVisible,d.radiusVisible=pointVisible,radiusVisible
+    if grace and d.pointSafe then d.pointGate='vision_grace' end
+    if remote then
+        local state=pointVisible and radiusVisible and 'visible' or grace and 'tolerated'
+            or not matched and 'new_goal_hidden' or age>=0.65 and 'grace_expired' or 'near_hidden'
+        if state~=f.visionState then
+            Log(bot,'entry_visibility',state,string.format('point_visible=%s radius_visible=%s age=%.3f grace_remaining=%.3f distance=%.1f landing_x=%.1f landing_y=%.1f safety_gate=%s',
+                tostring(pointVisible),tostring(radiusVisible),age,math.max(0,d.visibilityUntil-Now()),
+                G.Distance(bot:GetLocation(),goal),goal.x,goal.y,gate))
+            f.visionState=state
+        end
+    end
+    return ok,gate,d
 end
 local function EntryDetail(bot,f,gate,d)
     local old=f.admission or {}
@@ -502,6 +538,8 @@ local function EntryDetail(bot,f,gate,d)
         tostring(d.w),tostring(d.r),tostring(d.engaged),tostring(old.hp),tostring(old.friends),tostring(old.enemies),
         tostring(old.support),tostring(old.exit),tostring(old.engaged),tostring(old.w),tostring(old.r),d.targetDistance,Now()-(f.started or Now()),
         f.castPoint.x,f.castPoint.y,f.goal.x,f.goal.y,point.x,point.y)
+        ..string.format(' visibility_grace=%s visibility_age=%.3f point_visible=%s radius_visible=%s',
+            tostring(d.visibilityGrace==true),d.visibilityAge or -1,tostring(d.pointVisible),tostring(d.radiusVisible))
 end
 local function QDamage(bot,a,target)
     local bonus=0
@@ -531,12 +569,13 @@ local function CastQ(bot,c,escape)
         if distance<700 and not urgent then return false end
         for _,progress in ipairs({0.30,0.40,0.50}) do
             local plan=QPlan(bot,a,castPoint,'escape',nil,progress)
-            if G.Distance(plan.origin,plan.goal)>=math.min(350,distance*0.8)
+            local gain,minGain=EscapeGain(plan,plan.goal)
+            if gain>=minGain
                 and SegmentSafe(bot,c,plan.origin,plan.goal,plan.origin)
                 and Count(bot,c.enemies,plan.goal,650,true)<=Count(bot,c.enemies,plan.origin,650,true)
                 and QPath(bot,c,plan) then
-                Log(bot,'candidate','q_escape',string.format('cast_distance=%.1f landing_distance=%.1f short_emergency=%s',
-                    distance,G.Distance(plan.origin,plan.goal),tostring(distance<700)))
+                Log(bot,'candidate','q_escape',string.format('cast_distance=%.1f landing_distance=%.1f forward=%.1f min_gain=%.1f short_emergency=%s',
+                    distance,G.Distance(plan.origin,plan.goal),gain,minGain,tostring(distance<700)))
                 return Submit(bot,a,'q_escape',nil,plan.castPoint,nil,plan)
             end
         end
@@ -651,11 +690,10 @@ local function TrackLanding(bot,f)
 end
 local function LandingStatus(bot,c,f,actual,elapsed,protected)
     local s=State(bot)
-    local length=G.Distance(f.origin,f.castPoint)
-    local offset,travel=f.castPoint-f.origin,actual-f.origin
+    local gain,minGain=EscapeGain(f,actual)
     local d={near=G.Distance(actual,f.goal)<=140,distance=G.Distance(actual,f.goal),
         plannedAt=f.duration*f.landProgress,latest=f.duration*(f.purpose=='escape' and 1 or 0.65),
-        forward=(travel.x*offset.x+travel.y*offset.y)/math.max(1,length),minGain=math.min(350,length*0.8),
+        forward=gain,minGain=minGain,
         protected=protected,originEnemies=0,actualEnemies=0}
     d.chase=EntryFlight(f) and SpellTarget(bot,f.target) and elapsed<=f.duration*0.65
         and G.Distance(f.origin,actual)>=300 and G.Distance(actual,f.target:GetLocation())<=LandingReach(bot)
@@ -676,8 +714,9 @@ local function LandingStatus(bot,c,f,actual,elapsed,protected)
     local gate='ready'
     if elapsed<f.duration*0.12 then gate='too_early'
     elseif elapsed>d.latest then gate='landing_deadline'
-    elseif not (d.near or d.chase or d.catchup) then
-        gate=f.purpose=='escape' and elapsed>=d.plannedAt and 'escape_gain_insufficient' or 'await_goal'
+    -- near与补降共用轴向收益下限，不能用140落点容差绕过有效撤退距离。
+    elseif f.purpose=='escape' and d.forward<d.minGain then gate='escape_gain_insufficient'
+    elseif not (d.near or d.chase or d.catchup) then gate='await_goal'
     elseif not d.pointSafe then gate=d.pointGate
     elseif f.purpose=='escape' and d.actualEnemies>d.originEnemies then gate='escape_more_enemies'
     elseif s.pending then gate='pending'
@@ -768,9 +807,11 @@ function L.Observe(bot)
         local point=Copy(bot:GetLocation())
         local error=f.stopPoint and G.Distance(point,f.stopPoint) or -1
         local landed=f.stopIssued and error>=0 and error<=180
+        local gain,minGain=EscapeGain(f,point)
         Log(bot,'flight_end',landed and 'landing_confirmed' or 'returned_or_interrupted',
-            string.format('x=%.1f y=%.1f observed_duration=%.3f expected_duration=%.3f early_end=%s stop_orders=%d landing_error=%.1f motion_checks=%d max_motion_gap=%.3f last_motion_age=%.3f last_land_gate=%s last_submit_kind=%s last_submit_gate=%s end_stunned=%s end_hexed=%s end_nightmared=%s end_silenced=%s evidence=motion_ended_and_position_not_destroy_reason',
+            string.format('x=%.1f y=%.1f observed_duration=%.3f expected_duration=%.3f early_end=%s stop_orders=%d landing_error=%.1f planned_goal_error=%.1f origin_distance=%.1f forward=%.1f min_gain=%.1f motion_checks=%d max_motion_gap=%.3f last_motion_age=%.3f last_land_gate=%s last_submit_kind=%s last_submit_gate=%s end_stunned=%s end_hexed=%s end_nightmared=%s end_silenced=%s evidence=motion_ended_and_position_not_destroy_reason',
                 point.x,point.y,Now()-f.started,f.duration,tostring(not landed and Now()-f.started<f.duration-0.1),f.stops,error,
+                G.Distance(point,f.goal),G.Distance(point,f.origin),gain,minGain,
                 f.motionChecks or 0,f.maxMotionGap or 0,Now()-(f.lastMotionAt or f.started),f.lastLandGate or 'not_checked',
                 f.lastSubmitKind or 'none',f.lastSubmitGate or 'none',tostring(bot:IsStunned()),tostring(bot:IsHexed()),tostring(bot:IsNightmared()),tostring(bot:IsSilenced())))
         s.flight=nil
@@ -804,6 +845,7 @@ function L.Think(bot)
             f.nextReview=Now()+0.20
             local tracked,trackGate=TrackLanding(bot,f)
             local safe,gate,detail=EntryMaintain(bot,c,f)
+            if detail.visibilityGrace then f.nextReview=math.min(f.nextReview,detail.visibilityUntil) end
             if not tracked or not safe then
                 Log(bot,'cancel','entry_invalid',EntryDetail(bot,f,not tracked and trackGate or gate,detail))
                 f.purpose='harass'

@@ -6,15 +6,37 @@ local TowerSafety = require(GetScriptDirectory() .. '/THDFuncLib/modes/shared/to
 local Consumables = require(GetScriptDirectory() .. '/THDFuncLib/consumable_inventory')
 local CombatPower = require(GetScriptDirectory() .. '/THDFuncLib/combat_power')
 local Backstep = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_backstep')
+local ManualW = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_turn_w_manual')
 local Burst = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_burst')
 local Engagement = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_engagement')
+local BurstPolicy = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_burst_policy')
+local NeutralItems = require(GetScriptDirectory() .. '/THDFuncLib/neutral_items')
 
 local E_BUFF = 'modifier_ability_thdots_tei03'
 local R_BUFF = 'modifier_ability_thdots_tei04'
 local HORSE_BUFF = 'modifier_item_horse_king_open'
-local RUN_ID = 'TEI-R8-20261011'
+local RUN_ID = 'TEI-R12-SHADOW-R2-20261101'
 local TEETH_BUFF = 'modifier_item_teeth_berserk_buff'
 local TRINITY_BUFF = 'modifier_item_trinity_active_shield'
+
+local neutralMovement = {item_fallen_sky=true,item_ogre_seal_totem=true,item_pogo_stick=true}
+NeutralItems.Register('npc_dota_hero_gyrocopter','*',function(context)
+	-- 已开始的中立生命周期由公共入口先保护；应用期普通撤退同样消费R12输出保持判断。
+	if neutralMovement[context.name] and context.retreat and BurstPolicy.ShouldHold(context.bot) then
+		return NeutralItems.HOLD
+	end
+	-- 通用中立入口同样等待连段激活；影子及无法维持输出时仍走原有逃生处理器。
+	if neutralMovement[context.name] and context.phase~='emergency' and not context.retreat
+	and not Burst.CanEnterCombat(context.bot) then
+		if context.now-(context.bot.THD_TeiMobilityHoldLog or -90)>=2 then
+			context.bot.THD_TeiMobilityHoldLog=context.now
+			print(string.format('[BOT][TeiMobility] revision=TEI-R14 player=%d event=defer item=%s reason=burst_not_ready time=%.3f',
+				context.bot:GetPlayerID(),context.name,context.now))
+		end
+		return NeutralItems.HOLD
+	end
+	return NeutralItems.PASS
+end,neutralMovement)
 
 local function Special(ability, name, fallback)
 	if ability == nil then return fallback end
@@ -86,6 +108,7 @@ end
 
 local function TryJump(bot, enemies, retreat, target)
 	if bot:IsRooted() then return false end
+	if not retreat and not Burst.CanEnterCombat(bot) then return false end
 	local item = Item(bot, 'item_nb9ball') or Item(bot, 'item_wanmeitiaoyuezhuangzhi')
 	if item == nil then return false end
 	-- 牛逼跳跃的服务端 GetCastRange 可返回99999，必须读取实际位移特殊值。
@@ -110,6 +133,8 @@ local function TryJump(bot, enemies, retreat, target)
 end
 
 local function SafeCombat(bot, enemies, forBuff)
+	-- 仅应用模式且原生桥接回执有效时，使用同一短窗输出/回补判断；影子完全保留原判定。
+	if BurstPolicy.ShouldHold(bot) then return true end
 	if J.GetHP(bot) < 0.4 or bot:WasRecentlyDamagedByTower(2.0) then return false end
 	local nearby = 0
 	local incoming = 0
@@ -166,13 +191,21 @@ end
 
 function AbilityUsageThink()
 	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
-	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot = GetBot()
+	ManualW.Install(bot)
+	if ConsiderNeutralEmergencyItems(bot,nil,type(ItemUsageThink)~='function') then
+		-- 天崩等动作保护仍优先；返回前同步暂停出手计时，不把腾空时间算作停攻。
+		BurstPolicy.Update(bot,{protected=true,protectedReason='neutral_lifecycle'})
+		return
+	end
 	-- 爆发推进必须先于0.10秒常规决策节流、共享资源物品及自身动作保护。
-	if Burst.Update(bot) then return end
+	local burstOwned = Burst.Update(bot)
+	-- 保留爆发的回执观察；W仅在模式接管后逐回调推进，等待候选不持动作锁。
+	local backstepOwned = not burstOwned and Backstep.Update(bot)
+	BurstPolicy.Update(bot, {protected=backstepOwned or J.IsTowerEscapeActive(bot)
+		or Consumables.IsCastConfirmationPending(bot)})
+	if burstOwned or backstepOwned then return end
 	if Engagement.Update(bot) then return end
-	-- 转身和后跳由高优先级规避模式推进，本入口不能被自己的保护锁卡住后另发动作。
-	if Backstep.IsActive(bot) then return end
 	if bot == nil or not bot:IsAlive() or bot:IsIllusion() or bot:IsHexed() then return end
 	-- 莲花先推进自身确认；否则下方的背包保护会让确认入口永久不可达。
 	if ConsiderSharedResourceItems(bot) then return end
@@ -198,8 +231,10 @@ function AbilityUsageThink()
 	-- 后补刚结束时EVASIVE可能尚未切走，不能仅因该模式+近期受伤就误判为撤退。
 	local outputHandoff = Burst.InCombat(bot) and bot:GetActiveMode() == BOT_MODE_EVASIVE_MANEUVERS
 		and DotaTime()-(bot.THD_TeiBurstReleasedAt or -90) <= 0.20
-	local retreat = (not outputHandoff and J.IsRetreating(bot))
+	local ordinaryRetreat = (not outputHandoff and J.IsRetreating(bot))
 		or J.Retreat.ShouldYield(bot, J.Retreat.HIGH) or (pressure and J.GetHP(bot) < 0.4)
+	local policyHold = BurstPolicy.ShouldHold(bot)
+	local retreat = BurstPolicy.ShouldRetreat(bot, ordinaryRetreat)
 	local canCast = not bot:IsSilenced()
 	local reserve = w ~= nil and w:GetLevel() > 0 and w:GetManaCost() or 50
 	local target = J.GetProperTarget(bot)
@@ -208,7 +243,9 @@ function AbilityUsageThink()
 		and SafeCombat(bot, enemies)
 
 	if retreat and #enemies > 0 then
-		if Backstep.Start(bot, w, 'escape', nil) or TryJump(bot, enemies, true) then return end
+		-- 判断层只选择后撤方向，完整转向/W由同一R9执行器接管。
+		if Backstep.Start(bot,w,'escape',target) then return end
+		if TryJump(bot, enemies, true) then return end
 	end
 	-- 冻结本轮目标和可用动作；确认完成前不进入下方追击、普攻增益及物品分支。
 	local burstTarget = target
@@ -229,7 +266,7 @@ function AbilityUsageThink()
 		return ValidEnemy(unit, enemy) and not enemy:IsAttackImmune()
 			and GetUnitToUnitDistance(unit, enemy) <= 1300 and SafeCombat(unit, Enemies(unit), true)
 	end
-	local postBurst = Burst.RefreshCombat(bot, burstTarget, burstContext, retreat)
+	local postBurst = Burst.RefreshCombat(bot, burstTarget, burstContext, retreat, policyHold)
 	local function UseCombatAction(ability, modifier, isItem)
 		if postBurst then return Burst.Supplement(bot,burstTarget,ability,modifier,isItem,ValidateBurst,reserve) end
 		return Issue(bot,ability)
@@ -251,9 +288,10 @@ function AbilityUsageThink()
 	if retreat and nearby <= 1000 and canCast then
 		if Ready(r) and not bot:HasModifier(R_BUFF) then Issue(bot, r); return end
 	end
-	-- 被贴脸时侧后跳拉开，原地替身用于减速追兵；保留落地后的普攻接触范围。
-	if not retreat and pressure and nearby <= 450 and not bot:IsDisarmed()
-	and SafeCombat(bot, enemies, true) and Backstep.Start(bot, w, 'kite', target) then return end
+
+	-- 贴脸受压时拉开，同时保留落地后的普攻接触范围与原安全准入。
+	if not retreat and not policyHold and pressure and nearby <= 450 and not bot:IsDisarmed()
+	and SafeCombat(bot,enemies,true) and Backstep.Start(bot,w,'kite',target) then return end
 
 	local horse = Item(bot, 'item_horse_king')
 	if horse ~= nil then
@@ -266,10 +304,10 @@ function AbilityUsageThink()
 			else Issue(bot, horse); return end
 		end
 	end
-	if committed and (Burst.IsReady(bot) or postBurst) then
-		-- 未使用乳牙或沉默已解除时恢复二技能追击；当前沉默期间只使用跳跃物品。
+	if committed and not policyHold and Burst.CanEnterCombat(bot) then
+		-- 爆发激活且可施法时才能背身W追击；乳牙自我沉默期间仍只考虑跳跃物品。
 		if postBurst and canCast then
-			local followupMana = (Ready(e) and e:GetManaCost() or 0) + (Ready(r) and r:GetManaCost() or 0)
+			local followupMana=(Ready(e) and e:GetManaCost() or 0)+(Ready(r) and r:GetManaCost() or 0)
 			if Backstep.Start(bot,w,'chase',target,followupMana) then return end
 		end
 		if TryJump(bot, enemies, false, target) then return end

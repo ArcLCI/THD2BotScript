@@ -1349,6 +1349,10 @@ local function EveryManySeconds(second, oldFunction)
     end
 end
 function ____exports.RecentlyTookDamage(bot, delta)
+    -- 受伤记录只允许读取当前脚本同队单位，先检查句柄再查询。
+    if bot == nil or bot:IsNull() or bot:GetTeam() ~= GetTeam() then
+        return false
+    end
     return bot:WasRecentlyDamagedByAnyHero(delta) or bot:WasRecentlyDamagedByTower(delta) or bot:WasRecentlyDamagedByCreep(delta)
 end
 function ____exports.IsUnitWithName(unit, name)
@@ -1563,6 +1567,10 @@ end
 -- @param unit - The unit to check.
 -- @returns True if the unit is truely invisible, false otherwise.
 function ____exports.IsTruelyInvisible(unit)
+    -- 无法查询敌方受伤记录时，不能把查询被拒绝当作未受伤或确实隐身。
+    if unit == nil or unit:IsNull() or unit:GetTeam() ~= GetTeam() then
+        return false
+    end
     return unit:IsInvisible() and not unit:HasModifier("modifier_item_dustofappearance") and not ____exports.RecentlyTookDamage(unit, 1.5)
 end
 --- Check if the unit has a modifier containing a specific name.

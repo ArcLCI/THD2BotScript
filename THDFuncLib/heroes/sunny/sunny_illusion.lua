@@ -14,9 +14,12 @@ local function GetPushLane(bot)
 end
 
 local function IsSunnySelfIllusion(bot, unit)
+	-- 回调单位必须有效且同队，才允许读取原生幻象状态。
 	return bot ~= nil
+		and not bot:IsNull()
 		and unit ~= nil
 		and not unit:IsNull()
+		and unit:GetTeam() == GetTeam()
 		and unit:IsAlive()
 		and unit:IsIllusion()
 		and unit:HasModifier(SUNNY05_MODIFIER)

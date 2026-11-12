@@ -35,9 +35,21 @@ local function Nearby(unit,ctx,enemyTeam,radius)
 	end
 	return result
 end
-local function Threatened(unit)
+local function Threatened(unit,ctx)
 	return U.Valid(unit) and U.Safe(false,function()
-		return unit:WasRecentlyDamagedByAnyHero(2) and unit:GetHealth()/unit:GetMaxHealth() < 0.55
+		if unit:GetTeam() == GetTeam() then
+			return unit:WasRecentlyDamagedByAnyHero(2) and unit:GetHealth()/unit:GetMaxHealth() < 0.55
+		end
+		-- 敌方受伤历史不可读，保留低血门槛并改查可见友军的当前攻击压力。
+		if unit:GetHealth()/unit:GetMaxHealth() >= 0.55 then return false end
+		for _,attacker in ipairs(ctx.allies) do
+			if U.Valid(attacker) and attacker:GetTeam() == GetTeam()
+			and attacker:GetAttackTarget() == unit
+			and GetUnitToUnitDistance(attacker,unit) <= attacker:GetAttackRange()+200 then
+				return true
+			end
+		end
+		return false
 	end)
 end
 
@@ -47,14 +59,14 @@ function P.Opportunity(unit,a,e,ctx,enemy)
 	local friends = Nearby(unit,ctx,enemy,e.range)
 	if e.kind == 'rescue' then
 		for _,friend in ipairs(friends) do
-			if Threatened(friend) and not U.Has(friend,e.effect) then return true end
+			if Threatened(friend,ctx) and not U.Has(friend,e.effect) then return true end
 		end
 	elseif e.kind == 'protect' then
 		for _,friend in ipairs(friends) do
-			if Threatened(friend) and not U.Has(friend,e.effect) then return true end
+			if Threatened(friend,ctx) and not U.Has(friend,e.effect) then return true end
 		end
 	elseif e.kind == 'transform' then
-		return #victims >= 1 and (Threatened(unit) or U.Safe(false,function() return unit:GetAttackTarget() ~= nil end))
+		return #victims >= 1 and (Threatened(unit,ctx) or U.Safe(false,function() return unit:GetAttackTarget() ~= nil end))
 	elseif e.kind == 'execute' then
 		local hurt=0
 		for _,victim in ipairs(victims) do if victim:GetHealth()/victim:GetMaxHealth() < 0.55 then hurt=hurt+1 end end
@@ -76,7 +88,7 @@ function P.Opportunity(unit,a,e,ctx,enemy)
 		end
 	elseif e.kind == 'zone' then
 		if U.Has(unit,e.effect) then return false end
-		return #victims >= 2 or (#victims > 0 and Threatened(unit))
+		return #victims >= 2 or (#victims > 0 and Threatened(unit,ctx))
 	elseif e.kind == 'aoe' then
 		for _,victim in ipairs(victims) do
 			local hits=0
@@ -133,13 +145,13 @@ local function AllySideEffects(unit,key,ctx)
 			if cd==nil then return false end
 			local protected = name=='ability_thdots_suika03' or name=='ability_thdots_marisa02'
 				or name=='ability_thdots_eirin03' or name=='ability_thdots_yuyuko02'
-			if cd<=0 and protected and Threatened(unit) and U.Mana(a)<=unit:GetMana() then return false end
+			if cd<=0 and protected and Threatened(unit,ctx) and U.Mana(a)<=unit:GetMana() then return false end
 		end
 	end
 	for slot=0,5 do
 		local item=unit:GetItemInSlot(slot)
 		if item and U.Cooldown(item)==0 and not U.Safe(true,function() return item:IsPassive() end)
-		and Threatened(unit) then return false end
+		and Threatened(unit,ctx) then return false end
 	end
 	return true
 end

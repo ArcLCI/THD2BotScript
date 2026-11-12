@@ -2,6 +2,8 @@ local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local TeamStrategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/team_strategy')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
+local TPOutcome = require(GetScriptDirectory()..'/THDFuncLib/teleport_observation')
 local Defend = require(GetScriptDirectory()..'/THDFuncLib/modes/defend/aba_defend')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
@@ -765,7 +767,7 @@ local function WasRecentlyDamagedByAlly(target)
 end
 
 local function GetReadyTPScroll(bot)
-	local item = Safe(nil, function() return J.Utils.GetItemFromFullInventory(bot, 'item_tpscroll') end)
+	local item = Teleport.Item(bot)
 	if item == nil or not Safe(false, function() return J.CanCastAbility(item) end) then return nil end
 	return item
 end
@@ -774,22 +776,25 @@ function Coordinator.GetReadyTPScroll(bot)
 	return GetReadyTPScroll(bot)
 end
 
-local function BuildTPTravelPlan(member, target, walkDistance, speed)
+local function BuildTPTravelPlan(member, target, walkDistance, speed, engageDeadline)
 	if walkDistance < Config.TP_MIN_WALK_DISTANCE or GetReadyTPScroll(member) == nil then return nil end
 	if Safe(false, function() return member:WasRecentlyDamagedByAnyHero(2.0) end) then return nil end
 	local nearbyEnemies = Safe({}, function() return member:GetNearbyHeroes(Config.TP_SAFE_RADIUS, true, BOT_MODE_NONE) end) or {}
 	if #nearbyEnemies > 0 then return nil end
 
 	local targetLocation = Safe(nil, function() return target:GetLocation() end)
-	local tpLocation = Safe(nil, function() return J.GetNearbyLocationToTp(targetLocation) end)
-	if targetLocation == nil or tpLocation == nil then return nil end
+	local tpItem = GetReadyTPScroll(member)
+	local selection=Teleport.Plan(member,tpItem,targetLocation,{purpose='gank',owner='gank',target=target,
+		engageDeadline=engageDeadline or DotaTime()+Config.APPROACH_TIMEOUT,
+		maxLandingDistance=Config.TP_MAX_LANDING_DISTANCE,minDistance=Config.TP_MIN_WALK_DISTANCE-1000,
+		minTimeSaving=Config.TP_MIN_TIME_SAVING})
+	if not selection then return nil end
+	local tpLocation=selection.landing
 	local landingDistance = GetLocationDistance(tpLocation, targetLocation)
 	if landingDistance > Config.TP_MAX_LANDING_DISTANCE then return nil end
 
-	local tpItem = GetReadyTPScroll(member)
-	local channelTime = Safe(Config.TP_CHANNEL_TIME_ESTIMATE, function() return tpItem:GetChannelTime() end)
-	if type(channelTime) ~= 'number' or channelTime <= 0 then channelTime = Config.TP_CHANNEL_TIME_ESTIMATE end
-	local travelTime = channelTime + landingDistance / speed
+	local channelTime = selection.channelTime -- 与共享路线的抵达估计保持一致。
+	local travelTime = selection.travelTime
 	local walkTime = walkDistance / speed
 	if travelTime + Config.TP_MIN_TIME_SAVING >= walkTime then return nil end
 	return {
@@ -874,7 +879,8 @@ function Coordinator.RefreshTPTravelPlan(bot, mission)
 
 	local distance = GetDistance(bot, mission.target)
 	local speed = math.max(1, Safe(1, function() return bot:GetCurrentMovementSpeed() end) or 1)
-	local refreshed = BuildTPTravelPlan(bot, mission.target, distance, speed)
+	local refreshed = BuildTPTravelPlan(bot, mission.target, distance, speed,
+		(mission.startTime or DotaTime())+Config.APPROACH_TIMEOUT)
 	if refreshed == nil then return nil, 'route_unavailable' end
 	local remainingApproach = Config.APPROACH_TIMEOUT
 		- math.max(0, DotaTime() - (mission.startTime or DotaTime()))
@@ -1711,6 +1717,8 @@ function Coordinator.Abort(bot, reason, context)
 	bot.yumemiGankFlightMissionID = nil
 	ClearTargetIfMatches(bot, mission)
 	state.pending = nil
+	-- 只给已落地的短观察窗口登记真实任务结束，不改变中止条件或动作归属。
+	pcall(TPOutcome.MissionEnded,bot,mission,reason)
 	state.mission = nil
 	state.lastAbortReason = reason
 	Debug(bot, 'release reason=' .. tostring(reason) .. details .. FormatAbortContext(context))

@@ -3,19 +3,23 @@ local Zones=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones
 local Effects=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_effects')
 local G=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local C={}
+local PUBLISHER_TEAM=GetTeam()
 local ID='ability_thdots_clown04'
 local PROFILE=Effects.Get(ID)
 local INTERVAL,LEASE,HORIZON=0.25,0.60,2.0
 local STOP_RISK,RESUME_RISK=0.18,0.12
 local function State(bot)
-	if not bot.THD_ClownAdvice then bot.THD_ClownAdvice={sequence=0,nextAt=-90,untilAt=-90,zones={},attempted={}} end
+	if not bot.THD_ClownAdvice or bot.THD_ClownAdvice.publisherTeam~=PUBLISHER_TEAM then
+		bot.THD_ClownAdvice={publisherTeam=PUBLISHER_TEAM,sequence=0,nextAt=-90,untilAt=-90,zones={},attempted={}}
+	end
 	return bot.THD_ClownAdvice
 end
 local function Finite(n) return type(n)=='number' and n==n and math.abs(n)<math.huge end
 local function Copy(p) return G.MakeVector(p.x,p.y,p.z) end
 function C.Ready(bot)
+	if bot then Zones.ObserveTeam(bot) end
 	local s=bot and bot.THD_ClownAdvice
-	return s~=nil and DotaTime()<s.untilAt
+	return s~=nil and s.publisherTeam==PUBLISHER_TEAM and bot:GetTeam()==PUBLISHER_TEAM and DotaTime()<s.untilAt
 end
 function C.GetZones(bot)
 	if not C.Ready(bot) then return {} end
@@ -49,18 +53,22 @@ local function Publish(bot,s,now,bridge)
 		or z.expiresAt-now>10 then return end
 		fields[#fields+1]=string.format('%.0f %.6f %.6f %.6f %.6f',id,z.center.x,z.center.y,z.radius,z.expiresAt-now)
 	end
+	fields[#fields+1]=tostring(PUBLISHER_TEAM)
 	-- 独立R2入口不会覆盖运行目录既有J1.3早苗发布器；旧DLL缺少此入口时保留旧处理。
 	if bridge(table.concat(fields,' '))~=3 then return end
 	s.zones,s.signature,s.damage,s.hull=selected,table.concat(keys,'|'),damage,hull
 	s.untilAt=now+LEASE
 end
 function C.Pump(bot)
-	if not bot or bot~=GetBot() or not bot:IsAlive() then return end
+	if not bot or bot~=GetBot() then return end
+	Zones.ObserveTeam(bot)
+	if not bot:IsAlive() or bot:GetTeam()~=PUBLISHER_TEAM then return end
 	local s,now=State(bot),DotaTime()
 	if s.lastAt and now<s.lastAt then s.nextAt=-90;s.untilAt=-90;s.zones={};s.attempted={};s.attack=nil end
 	s.lastAt=now
 	if now<s.nextAt then return end
-	s.nextAt=now+INTERVAL;s.untilAt=-90
+	-- 单次无效数值不提前撤销既有0.6秒租约，仍由原截止时间自然失效。
+	s.nextAt=now+INTERVAL
 	for key,expires in pairs(s.attempted) do if now>=expires then s.attempted[key]=nil end end
 	local bridge=_G.__THDSkillPathPublishR2
 	if type(bridge)~='function' then return end
@@ -79,26 +87,43 @@ local function AttackPosition(bot,target)
 	if travel<1 then return Copy(a) end
 	return G.MakeVector(a.x+(b.x-a.x)*travel/distance,a.y+(b.y-a.y)*travel/distance,a.z)
 end
-local function Risk(bot,goal)
+local function Risk(bot,goal,includeTravel)
 	local s,now=State(bot),DotaTime()
 	local a,speed,damage=bot:GetLocation(),math.max(1,bot:GetCurrentMovementSpeed()),0
 	local length=G.Distance(a,goal)
 	for _,z in ipairs(C.GetZones(bot)) do
 		local radius=z.radius+(s.hull or 0)+16
-		if G.Distance(goal,z.center)<=radius then
-			local inside=length
+		local endInside=G.Distance(goal,z.center)<=radius
+		if endInside or includeTravel then
+			local lo,hi=0,0
 			if length>0.001 then
 				local x,y=a.x-z.center.x,a.y-z.center.y
 				local projection=(x*(goal.x-a.x)+y*(goal.y-a.y))/length
-				local root=math.sqrt(math.max(0,projection*projection-(x*x+y*y-radius*radius)))
-				inside=math.max(0,math.min(length,-projection+root)-math.max(0,-projection-root))
+				local disc=projection*projection-(x*x+y*y-radius*radius)
+				if disc>0 then
+					local root=math.sqrt(disc)
+					lo,hi=math.max(0,-projection-root),math.min(length,-projection+root)
+				end
 			end
-			local entry=(length-inside)/speed
-			local exposure=math.max(0,math.min(inside/speed+HORIZON,z.expiresAt-now-entry))
+			local life=z.expiresAt-now
+			local exposure=math.max(0,math.min(hi/speed,life)-lo/speed)
+			if endInside then exposure=exposure+math.max(0,math.min(HORIZON,life-length/speed)) end
 			damage=damage+(s.damage or 0)*exposure
 		end
 	end
 	return damage/math.max(1,bot:GetHealth())
+end
+-- 普通Lua移动按本次实际目的地计接近暴露；拒绝时复用安全当前位置，不留下旧向内订单。
+function C.MoveGoal(bot,goal,owner)
+	if bot~=GetBot() or not C.HasKnownSource(bot) or owner=='clown_exit' then return goal,false end
+	local mode=bot:GetActiveMode()
+	if mode==BOT_MODE_RETREAT or mode==BOT_MODE_ATTACK then return goal,false end
+	local origin=bot:GetLocation()
+	for _,z in ipairs(C.GetZones(bot)) do
+		if G.PointInCircle(origin,z,(State(bot).hull or 0)+16) then return goal,false end
+	end
+	if Risk(bot,goal,true)<=STOP_RISK then return goal,false end
+	return Copy(origin),true
 end
 function C.AttackAllowed(bot,target)
 	if bot~=GetBot() or not C.HasKnownSource(bot) or not target or target:IsNull() or not target:CanBeSeen() or not target:IsAlive() then return true end
@@ -131,7 +156,8 @@ function C.ExitValid(bot,task)
 	for _,z in ipairs(zones) do
 		if task.sources[z.key] and G.PointInCircle(current,z,task.exitMargin) then inside=true end
 	end
-	if not inside or G.Distance(current,task.location)<=48 then return false end
+	-- 净空才是交接条件；接近锚点不等于已完整离圈。
+	if not inside then return false end
 	-- 固定出口的地形/塔校验与已有来源扫描同频，避免每次欲望/Think重复采样整段。
 	local now=DotaTime()
 	if now<(task.safetyAt or -90)+INTERVAL then return task.safe end
@@ -181,8 +207,8 @@ function C.PlanExit(bot,active)
 	local point,_,partial=Path.FindExit(bot,Zones.Get(bot),observation.towers,4,nil,margin,Threat.Context(bot))
 	if not point or partial then return nil end
 	s.plan={kind='clown_exit',key=s.signature,reason='clown04_exposure',location=Copy(point),sources=sources,
-		exitMargin=margin,deadline=now+math.min(4,G.Distance(current,point)/math.max(1,bot:GetCurrentMovementSpeed())+0.6),
-		arrivalRadius=48,stallSeconds=1.2}
+		exitMargin=margin,-- 使用完整四秒预算，给转身/短暂减速留出时间；不增加重试阶段。
+		deadline=now+4,arrivalRadius=0,stallSeconds=2}
 	return s.plan
 end
 return C

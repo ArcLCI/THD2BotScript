@@ -58,13 +58,14 @@ local function IsDuration(value)
 	return type(value) == 'number' and value == value and value >= 0 and value < math.huge
 end
 
-function Control.Query(target)
+function Control.Query(target, movementSources)
 	local result = { valid = false, kinds = {} }
 	-- 可见性检查失败不等价于“没有控制”，也不继续读取敌方状态。
 	if Read(target, 'IsNull') ~= false or Read(target, 'CanBeSeen') ~= true
 		or Read(target, 'IsAlive') ~= true then return result end
 	result.valid = true
 	result.castLocked = false
+	local sources = movementSources and {} or nil
 	for _, name in ipairs(CastLocks) do
 		if Read(target, 'HasModifier', name) == true then result.castLocked = true end
 	end
@@ -87,6 +88,12 @@ function Control.Query(target)
 				if IsDuration(duration) then
 					state.remaining = math.max(state.remaining, duration)
 					timed = true
+					-- 只在调用方需要时读取已识别定身或眩晕的实际来源。
+					if sources and duration > 0 and (kind == 'stun' or kind == 'root') then
+						local ability = Read(target, 'GetModifierSourceAbility', index)
+						local caster = Read(ability, 'IsNull') == false and Read(ability, 'GetCaster')
+						if caster then sources[caster] = math.max(sources[caster] or 0, duration) end
+					end
 				else
 					state.unknown = true -- 无期限、隐藏或读取失败都不能解释为零。
 				end
@@ -107,6 +114,7 @@ function Control.Query(target)
 		end
 		result[dimension] = state
 	end
+	result.movementSources = sources
 	return result
 end
 

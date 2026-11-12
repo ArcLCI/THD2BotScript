@@ -6,6 +6,9 @@ local Profile=require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
 local J=require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Consumables=require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
 local Trace=require(GetScriptDirectory()..'/THDFuncLib/control_trace')
+local CombatEstimation=require(GetScriptDirectory()..'/THDFuncLib/combat_estimation')
+local Mobility=require(GetScriptDirectory()..'/THDFuncLib/displacement_role')
+local Pyrrhic=require(GetScriptDirectory()..'/THDFuncLib/neutral_pyrrhic')
 local policies={}
 N.Handlers={}
 -- 固定7.38已核对factory注册及scorer/executor。仅在本英雄确有原生物品入口时让出。
@@ -23,6 +26,11 @@ local emergency={item_unstable_wand=true,item_essence_ring=true,item_gale_guard=
 
 local function Valid(unit) return unit~=nil and not unit:IsNull() and unit:IsAlive() end
 local function Visible(unit) return Valid(unit) and unit:CanBeSeen() end
+local function MovementEnemy(bot,unit)
+    -- 位移接敌不要求物品魔法伤害生效；魔免的减伤由统一估伤处理。
+    return Visible(unit) and unit:GetTeam()~=bot:GetTeam() and not unit:IsInvulnerable()
+        and not J.IsSuspiciousIllusion(unit)
+end
 local function Enemy(bot,unit)
     -- 敌方幻象只用已有观察封装筛选；未知身份保留，不调用仅限同队的原生接口。
     return Visible(unit) and unit:GetTeam()~=bot:GetTeam() and not unit:IsInvulnerable()
@@ -36,9 +44,11 @@ local function Intent(kind,target,reason)
     return {kind=kind,target=target,reason=reason}
 end
 
-function N.Register(slot,profile,evaluate)
+function N.Register(slot,profile,evaluate,items)
     assert(type(slot)=='string' and type(profile)=='string' and type(evaluate)=='function')
-    policies[slot]=policies[slot] or {};policies[slot][profile]=evaluate
+    policies[slot]=policies[slot] or {}
+    -- 限定物品后在创建上下文前筛选，避免无关被动和紧急入口因英雄钩子额外扫描。
+    policies[slot][profile]={evaluate=evaluate,items=items}
 end
 
 local function Context(bot,item,phase,services)
@@ -49,7 +59,8 @@ local function Context(bot,item,phase,services)
     end
     local mode=bot:GetActiveMode()
     local target=J.GetProperTarget(bot)
-    if not Enemy(bot,target) or not target:IsHero() then target=nil end
+    local targetAllowed=displacement[item:GetName()] and MovementEnemy or Enemy
+    if not targetAllowed(bot,target) or not target:IsHero() then target=nil end
     local retreat=mode==BOT_MODE_RETREAT and #visible>0
     local recent=bot:TimeSinceDamagedByAnyHero()
     local hp=bot:GetHealth()/math.max(1,bot:GetMaxHealth())
@@ -84,7 +95,7 @@ local function SafePoint(c,location,escape)
     return true
 end
 
-local function EscapePoint(c,distance)
+local function EscapePoint(c,distance,accept)
     local home=GetShopLocation(c.bot:GetTeam(),SHOP_HOME)
     local vector=home-c.location
     local length=math.sqrt(vector.x*vector.x+vector.y*vector.y)
@@ -92,26 +103,13 @@ local function EscapePoint(c,distance)
     for _,angle in ipairs({0,math.pi/6,-math.pi/6}) do
         local x,y=vector.x/length,vector.y/length
         local point=c.location+Vector(x*math.cos(angle)-y*math.sin(angle),x*math.sin(angle)+y*math.cos(angle),0)*distance
-        if SafePoint(c,point,true) then return point end
+        if (accept and accept(point)) or (not accept and SafePoint(c,point,true)) then return point end
     end
 end
 
-local function Jump(c)
-    local distance=Special(c.item,'leap_distance',300)
-    if c.name=='item_ogre_seal_totem' then distance=distance*math.max(1,Special(c.item,'max_bounces',2)) end
-    -- 两种扑跳都向当前朝向前进；只在已朝向安全逃生方向时使用，不发转身/移动来抢动作。
-    local facing=c.bot:GetFacing()*math.pi/180
-    local point=c.location+Vector(math.cos(facing),math.sin(facing),0)*distance
-    if c.retreat and c.danger and SafePoint(c,point,true) then return Intent('none',nil,'escape_facing') end
-    if c.phase~='emergency' and c.target and not c.retreat then
-        local before=GetUnitToUnitDistance(c.bot,c.target)
-        if before>c.bot:GetAttackRange()+150 and GetUnitToLocationDistance(c.target,point)<before-150
-            and SafePoint(c,point,false) then return Intent('none',nil,'pursuit_facing') end
-    end
-end
-
-N.Handlers.item_pogo_stick=Jump
-N.Handlers.item_ogre_seal_totem=Jump
+local FacingDisplacement
+N.Handlers.item_pogo_stick=function(c) return FacingDisplacement(c) end
+N.Handlers.item_ogre_seal_totem=N.Handlers.item_pogo_stick
 
 N.Handlers.item_unstable_wand=function(c)
     if c.retreat and c.danger then return Intent('none',nil,'retreat_speed') end
@@ -196,108 +194,235 @@ N.Handlers.item_crippling_crossbow=function(c)
     if target then return Intent('entity',target,c.retreat and 'slow_pursuer' or 'combat_heal_reduction') end
 end
 
-local function FallenEnemies(c)
-    if not c.fallenEnemies then
-        c.fallenEnemies={}
+local function MovementEnemies(c)
+    if not c.movementEnemies then
+        c.movementEnemies={}
         for _,enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
-            -- 覆盖落点周围当前可见英雄；交战人数另由Enemy筛选，不查询隐藏单位。
-            if Visible(enemy) and enemy:IsHero() then c.fallenEnemies[#c.fallenEnemies+1]=enemy end
+            if Visible(enemy) and enemy:GetTeam()~=c.bot:GetTeam() and enemy:IsHero()
+                and not J.IsSuspiciousIllusion(enemy) then c.movementEnemies[#c.movementEnemies+1]=enemy end
         end
     end
-    return c.fallenEnemies
+    return c.movementEnemies
 end
 
-local function FallenPointPassable(point)
-    return point~=nil and IsLocationPassable(point)
+local function MovementRole(c)
+    c.movementRole=c.movementRole or Mobility.Describe(c.bot,c.item:GetManaCost())
+    return c.movementRole
 end
 
-local function EntryReach(c)
-    if not c.bot:IsRangedAttacker() then return c.bot:GetAttackRange() end
-    if c.fallenReachChecked then return c.fallenReach end
-    c.fallenReachChecked=true
-    -- 仅在天崩可用、已有合法交战目标时，检查自己的短程范围技能；不看敌方冷却。
-    for slot=0,23 do
-        local ability=c.bot:GetAbilityInSlot(slot)
-        if ability and not ability:IsPassive() and not ability:IsHidden() and ability:IsFullyCastable() then
-            local damage=ability:GetDamageType()
-            local radius=math.max(ability:GetAOERadius(),Special(ability,'radius'),Special(ability,'damage_radius'))
-            local range=ability:GetCastRange()
-            local noTarget=bit.band(ability:GetBehavior(),ABILITY_BEHAVIOR_NO_TARGET)~=0
-            if (damage==DAMAGE_TYPE_PHYSICAL or damage==DAMAGE_TYPE_MAGICAL or damage==DAMAGE_TYPE_PURE)
-                and radius>=150 and radius<=650 and (noTarget or (range>0 and range<=600)) then
-                c.fallenReach=noTarget and radius or range
-                return c.fallenReach
-            end
+local function EntryMode(c)
+    return c.mode==BOT_MODE_ATTACK or c.mode==BOT_MODE_ROAM or c.mode==BOT_MODE_TEAM_ROAM
+        or c.mode==BOT_MODE_PUSH_TOWER_TOP or c.mode==BOT_MODE_PUSH_TOWER_MID or c.mode==BOT_MODE_PUSH_TOWER_BOT
+        or c.mode==BOT_MODE_DEFEND_TOWER_TOP or c.mode==BOT_MODE_DEFEND_TOWER_MID or c.mode==BOT_MODE_DEFEND_TOWER_BOT
+        or c.mode==BOT_MODE_DEFEND_ALLY
+end
+
+local function MovementTarget(c,travel)
+    local reach=travel+MovementRole(c).reach
+    if MovementEnemy(c.bot,c.target) and GetUnitToUnitDistance(c.bot,c.target)<=reach then return c.target end
+    local best,score
+    for _,enemy in ipairs(MovementEnemies(c)) do
+        local distance=GetUnitToUnitDistance(c.bot,enemy)
+        if MovementEnemy(c.bot,enemy) and distance<=reach then
+            local victim=enemy:GetAttackTarget()
+            local protecting=Valid(victim) and victim:GetTeam()==c.bot:GetTeam() and victim:IsHero()
+            local value=(1-enemy:GetHealth()/math.max(1,enemy:GetMaxHealth()))*2-distance/math.max(1,reach)
+                +(protecting and 1 or 0)
+            if not score or value>score then best,score=enemy,value end
         end
     end
+    return best
+end
+
+local function PowerAt(c,point,target)
+    local previous=c.movementPowerPoint
+    if not previous or previous.x~=point.x or previous.y~=point.y or previous.z~=point.z or c.movementPowerTarget~=target then
+        c.movementAllies=c.movementAllies or GetUnitList(UNIT_LIST_ALLIED_HEROES)
+        c.movementBuildings=c.movementBuildings or GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
+        c.movementPower=CombatEstimation.CompareAt(c.bot,point,target,c.movementAllies,MovementEnemies(c),c.movementBuildings)
+        c.movementPowerPoint=point;c.movementPowerTarget=target
+    end
+    return c.movementPower
+end
+
+local function MovementLog(c,allowed,reason,point,power,intent)
+    local role=MovementRole(c)
+    local basis=power and power.basis or 'not_checked'
+    local key=table.concat({c.name,role.kind,allowed and 'allow' or 'hold',reason,basis},':')
+    local last=c.bot.THD_NeutralMovementLog
+    if last and last.key==key and c.now-last.time<2 then return end
+    c.bot.THD_NeutralMovementLog={key=key,time=c.now}
+    local tag=c.name=='item_fallen_sky' and 'NeutralFallenDecision' or 'NeutralMoveDecision'
+    print(string.format('[%s] revision=%s hero=%s item=%s profile=%s role=%s role_reason=%s key_ability=%s close_weight=%.1f far_weight=%.1f verdict=%s intent=%s reason=%s preferred=%.1f distance=%.1f ratio=%s threshold=0.900 our_power=%.2f enemy_power=%.2f tower_power=%.2f basis=%s coverage=%s fallback=%s hp=%.3f time=%.3f',
+        tag,c.name=='item_fallen_sky' and 'FALLEN-ENTRY-R5-ROLE' or Mobility.Version,c.bot:GetUnitName(),c.name,
+        role.profile,role.kind,role.reason,role.keyAbility,role.closeWeight,role.farWeight,allowed and 'allow' or 'hold',
+        intent or 'none',reason,role.preferred,point and GetUnitToLocationDistance(c.bot,point) or 0,
+        power and string.format('%.3f',power.ratio) or 'not_checked',power and power.ourPower or 0,
+        power and power.enemyPower or 0,power and power.towerPower or 0,basis,power and power.coverage or 'not_checked',
+        power and (power.fallbackReason or 'none') or 'none',c.hp,c.now))
+end
+
+local function SetMovement(c,intent,reason,point,target,power,contacts)
+    local role=MovementRole(c)
+    c.movementDecision={intent=intent,reason=reason,point=point,role=role.kind,profile=role.profile,
+        keyAbility=role.keyAbility,reach=role.reach,distance=GetUnitToLocationDistance(c.bot,point),
+        targetHealth=target and target:GetHealth()/math.max(1,target:GetMaxHealth()) or 0,
+        enemies=power and power.enemies or c.movementPressure or 0,allies=power and power.allies or 0,
+        contacts=contacts or 0,power=power}
+    if c.name=='item_fallen_sky' then c.fallenDecision=c.movementDecision end
+    MovementLog(c,true,reason,point,power,intent)
+    return true
+end
+
+local function CanMovementOffense(c,point,stops,travel)
+    if c.phase=='emergency' or c.retreat or not EntryMode(c) then return false end
+    c.movementDecision=nil
+    if c.hp<0.25 then MovementLog(c,false,'entry_health',point);return false end
+    local minimum=c.name=='item_fallen_sky' and 250 or 150
+    if not point or GetUnitToLocationDistance(c.bot,point)<minimum or GetUnitToLocationDistance(c.bot,point)>travel+1 then return false end
+    for _,landing in ipairs(stops or {point}) do
+        if not IsLocationPassable(landing) then MovementLog(c,false,'unpassable_landing',point);return false end
+    end
+    local target=MovementTarget(c,travel)
+    if not target then MovementLog(c,false,'no_visible_target',point);return false end
+    local intent,reason=Mobility.Landing(c.bot,target,point,MovementRole(c),MovementEnemies(c),stops)
+    if not intent then MovementLog(c,false,reason,point);return false end
+    -- 三件装备共用一个战术门槛；后排站位是用途要求，不再叠加进攻人数或塔禁入。
+    local power=PowerAt(c,point,target)
+    if power.ratio<0.90 then MovementLog(c,false,'power_ratio',point,power,intent);return false end
+    local contacts=0
+    local radius=c.name=='item_ogre_seal_totem' and Special(c.item,'radius',275)
+        or c.name=='item_fallen_sky' and Special(c.item,'impact_radius',315) or 0
+    for _,landing in ipairs(stops or {point}) do
+        for _,enemy in ipairs(MovementEnemies(c)) do
+            if radius>0 and Enemy(c.bot,enemy) and GetUnitToLocationDistance(enemy,landing)<=radius then contacts=contacts+1 end
+        end
+    end
+    return SetMovement(c,intent,reason,point,target,power,contacts)
+end
+
+local function MovementNearest(c,point)
+    local distance=math.huge
+    for _,enemy in ipairs(MovementEnemies(c)) do distance=math.min(distance,GetUnitToLocationDistance(enemy,point)) end
+    return distance
+end
+
+local function MovementDanger(c,point)
+    local danger=0
+    for _,enemy in ipairs(MovementEnemies(c)) do
+        if GetUnitToLocationDistance(enemy,point)<650 then danger=danger+1 end
+    end
+    c.movementBuildings=c.movementBuildings or GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
+    for _,tower in pairs(c.movementBuildings) do
+        if Visible(tower) and tower:IsTower() and GetUnitToLocationDistance(tower,point)<tower:GetAttackRange()+150 then danger=danger+2 end
+    end
+    return danger
+end
+
+local function MovementEscapeReason(c)
+    if c.movementEscapeChecked then return c.movementEscapeReason end
+    c.movementEscapeChecked=true
+    if not c.retreat or c.bot:GetActiveModeDesire()<=BOT_MODE_DESIRE_MODERATE then return nil end
+    local role=MovementRole(c)
+    -- 先手/爆发的海豹与天崩保留进攻窗口；后排不套10%血线。杂技需在受击锁定前脱身。
+    if role.entry and c.name~='item_pogo_stick' and c.hp>0.1 then
+        MovementLog(c,false,'entry_reserved',nil,nil,'escape');return nil
+    end
+    if c.name=='item_fallen_sky' and c.bot:DistanceFromFountain()<=900 then return nil end
+    local pressure,focused=0,0
+    for _,enemy in ipairs(MovementEnemies(c)) do
+        local distance=GetUnitToUnitDistance(c.bot,enemy)
+        local attacking=enemy:GetAttackTarget()==c.bot and distance<math.max(650,enemy:GetAttackRange()+150)
+        if attacking then focused=focused+1 end
+        if distance<900 and (attacking or c.bot:WasRecentlyDamagedByHero(enemy,2)) then pressure=pressure+1 end
+    end
+    if pressure==0 then MovementLog(c,false,'no_pursuit_pressure',nil,nil,'escape');return nil end
+    if focused==0 and J.Utils.IsTruelyInvisible(c.bot) then return nil end
+    c.movementPressure=pressure;c.movementFocused=focused
+    c.fallenPressure=pressure;c.fallenFocused=focused
+    c.movementEscapeReason=role.entry and c.name~='item_pogo_stick' and 'escape_critical' or 'escape_pressure'
+    return c.movementEscapeReason
+end
+
+local function CanMovementEscape(c,point,stops)
+    local reason=MovementEscapeReason(c)
+    if not reason or not point then return false end
+    local before=MovementNearest(c,c.location)
+    local danger=MovementDanger(c,c.location)
+    for _,landing in ipairs(stops or {point}) do
+        if not IsLocationPassable(landing) or MovementDanger(c,landing)>danger then return false end
+    end
+    local gain=c.name=='item_fallen_sky' and 450 or c.name=='item_ogre_seal_totem' and 250 or 100
+    if MovementNearest(c,point)<before+gain then MovementLog(c,false,'insufficient_escape_gain',point,nil,'escape');return false end
+    if c.name=='item_fallen_sky' and MovementNearest(c,point)<650 and MovementDanger(c,point)>=danger then return false end
+    return SetMovement(c,'escape',reason,point,nil)
+end
+
+FacingDisplacement=function(c)
+    if c.facingMovementChecked then return c.facingMovementAction end
+    c.facingMovementChecked=true
+    local segment=Special(c.item,'leap_distance',300)
+    local bounces=c.name=='item_ogre_seal_totem' and math.max(1,Special(c.item,'max_bounces',2)) or 1
+    local facing=c.bot:GetFacing()*math.pi/180
+    local direction=Vector(math.cos(facing),math.sin(facing),0)
+    local stops={}
+    for index=1,bounces do stops[index]=c.location+direction*(segment*index) end
+    local point=stops[#stops]
+    -- 不额外发转身指令；专属连招和原有移动继续持有动作，按当前可达落点评估。
+    local allowed=c.retreat and CanMovementEscape(c,point,stops)
+        or (not c.retreat and CanMovementOffense(c,point,stops,segment*bounces))
+    if allowed then c.facingMovementAction=Intent('none',nil,c.movementDecision.reason) end
+    return c.facingMovementAction
 end
 
 local function CanFallenEntry(c,point)
-    if c.phase=='emergency' or c.retreat or not c.target or not Enemy(c.bot,c.target) or c.hp<0.65
-        or (c.recent<2.5 and c.hp<0.8) or not FallenPointPassable(point)
-        or GetUnitToLocationDistance(c.bot,point)>c.range then return false end
-    if c.mode~=BOT_MODE_ATTACK and c.mode~=BOT_MODE_ROAM and c.mode~=BOT_MODE_TEAM_ROAM and c.mode~=BOT_MODE_GANK then return false end
-    if GetUnitToLocationDistance(c.target,point)>Special(c.item,'impact_radius',315) then return false end
-    local reach=EntryReach(c)
-    if not reach or GetUnitToUnitDistance(c.bot,c.target)<=math.max(350,reach+150) then return false end
-    c.fallenBuildings=c.fallenBuildings or GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
-    for _,tower in pairs(c.fallenBuildings) do
-        if Visible(tower) and tower:IsTower() and GetUnitToLocationDistance(tower,point)<tower:GetAttackRange()+200 then return false end
-    end
-    local enemies,allies=0,0
-    for _,enemy in ipairs(FallenEnemies(c)) do
-        if Enemy(c.bot,enemy) and GetUnitToLocationDistance(enemy,point)<750 then enemies=enemies+1 end
-    end
-    c.fallenAllies=c.fallenAllies or GetUnitList(UNIT_LIST_ALLIED_HEROES)
-    for _,ally in pairs(c.fallenAllies) do
-        if ally~=c.bot and Visible(ally) and not ally:IsIllusion()
-            and ally:GetHealth()/math.max(1,ally:GetMaxHealth())>=0.45
-            and GetUnitToLocationDistance(ally,point)<900 then allies=allies+1 end
-    end
-    -- 单挑只为明显残血目标入场；进入多人阵形必须有相应友军支援，不把近战当作无条件强跳。
-    if enemies==1 and allies==0 then return c.hp>=0.8 and c.target:GetHealth()/math.max(1,c.target:GetMaxHealth())<0.45 end
-    return enemies>0 and allies>0 and enemies<=allies+1
+    return CanMovementOffense(c,point,{point},c.range)
+end
+
+local function CanFallenEscape(c,point)
+    return CanMovementEscape(c,point,{point})
 end
 
 N.Handlers.item_fallen_sky=function(c)
-    if c.retreat and c.danger then
-        local point=EscapePoint(c,c.range)
-        if point then return Intent('location',point,'escape_landing') end
-    elseif c.phase~='emergency' and c.target and GetUnitToUnitDistance(c.bot,c.target)<=c.range then
-        local radius=Special(c.item,'impact_radius',315)
-        local preferred=c.target:GetLocation()
-        local aoe=c.services.aoe(c.bot,60006,true,true,preferred,c.range,radius,1,0)
-        if aoe and aoe.count>=2 and GetUnitToLocationDistance(c.target,aoe.targetloc)<=radius
-            and GetUnitToLocationDistance(c.bot,aoe.targetloc)<=c.range then preferred=aoe.targetloc end
-        -- 允许直接落在目标脚下；只保留通行、范围和已有战斗准入，碰撞由原生修复处理。
-        local point=c.services.fallenSafe(c.bot,preferred,FallenEnemies(c),c.range)
-        if point and GetUnitToLocationDistance(c.target,point)<=radius and FallenPointPassable(point) then
-            if SafePoint(c,point,false) then return Intent('location',point,'combat_landing') end
-            if CanFallenEntry(c,point) then return Intent('location',point,'supported_burst_entry') end
+    if c.retreat then
+        if MovementEscapeReason(c) then
+            local home=GetShopLocation(c.bot:GetTeam(),SHOP_HOME)
+            local distance=math.min(c.range,GetUnitToLocationDistance(c.bot,home)-150)
+            local point=distance>=450 and EscapePoint(c,distance,function(candidate) return CanFallenEscape(c,candidate) end) or nil
+            if point then return Intent('location',point,c.movementDecision.reason) end
+        end
+    elseif c.phase~='emergency' and EntryMode(c) then
+        local target=MovementTarget(c,c.range)
+        if not target then MovementLog(c,false,'no_visible_target');return end
+        local role=MovementRole(c)
+        local preferred=target:GetLocation()
+        if role.entry then
+            local radius=Special(c.item,'impact_radius',315)
+            local aoe=c.services.aoe(c.bot,60006,true,true,preferred,c.range,radius,1,0)
+            if aoe and aoe.count>=2 and GetUnitToLocationDistance(target,aoe.targetloc)<=role.reach then preferred=aoe.targetloc end
+        else
+            -- 近战落在接战边缘，后排停在实际输出/施法距离；不为了物品冲击强制贴脸。
+            local distance=GetUnitToUnitDistance(c.bot,target)
+            if distance>0 then preferred=preferred+(c.location-preferred)*(role.preferred/distance) end
+        end
+        local length=GetUnitToLocationDistance(c.bot,preferred)
+        if length>c.range then preferred=c.location+(preferred-c.location)*(c.range/length) end
+        local point=c.services.fallenSafe(c.bot,preferred,MovementEnemies(c),c.range)
+        if point and CanFallenEntry(c,point) then return Intent('location',point,c.movementDecision.reason) end
+        -- 群控中心不可用时仍可评估当前目标，不把AOE建议失败变成额外禁用条件。
+        if role.entry then
+            point=c.services.fallenSafe(c.bot,target:GetLocation(),MovementEnemies(c),c.range)
+            if point and CanFallenEntry(c,point) then return Intent('location',point,c.movementDecision.reason) end
         end
     end
 end
 
 N.Handlers.item_pyrrhic_cloak=function(c)
-    -- 皮洛士不会减免输入伤害，保留在普通阶段；实际承压时才标记有效物理转伤目标。
-    if c.phase=='emergency' or c.bot:HasModifier('modifier_item_pyrrhic_cloak') then return end
-    local pressure=c.recent<2.5
-    local best,bestScore
-    for _,enemy in ipairs(c.enemies) do
-        local attacking=enemy:GetAttackTarget()==c.bot or c.bot:WasRecentlyDamagedByHero(enemy,2.5)
-        if attacking then pressure=true end
-        if Enemy(c.bot,enemy) and enemy:IsHero() and J.CanCastAbilityOnTarget(enemy,false)
-            and GetUnitToUnitDistance(c.bot,enemy)<=c.range then
-            local physical=enemy:GetActualIncomingDamage(100,DAMAGE_TYPE_PHYSICAL)
-            if physical>0 then
-                -- 用公开减免估计同量物理转伤的收益，偏好交战目标与追兵，不读取隐藏装备/冷却。
-                local ratio=enemy:GetHealth()/math.max(1,enemy:GetMaxHealth())
-                local score=physical*(1.5-0.5*ratio)+(enemy==c.target and 35 or 0)+(attacking and 20 or 0)
-                if not bestScore or score>bestScore then best,bestScore=enemy,score end
-            end
-        end
-    end
-    if pressure and best then return Intent('entity',best,c.retreat and 'pursuer_damage_redirect' or 'incoming_damage_redirect') end
+    -- 承伤来源与标记目标分开估计；处理器只建议目标，不接管动作或英雄连招。
+    local target=Pyrrhic.Consider(c,function(enemy)
+        return Enemy(c.bot,enemy) and enemy:IsHero() and J.CanCastAbilityOnTarget(enemy,false)
+    end)
+    if target then return Intent('entity',target,'effective_damage_redirect') end
 end
 
 N.Handlers.item_ninja_gear=function(c)
@@ -359,7 +484,9 @@ local function Allowed(c,action)
     -- Bot API使用ABILITY_*常量；保留缺失标记保护，避免位运算中断后续技能判断。
     local function Has(flag) return flag~=nil and bit.band(behavior,flag)~=0 end
     if displacement[c.name] and (c.bot:IsRooted() or c.services.noDisplacement(c.bot)) then return false end
-    if action.kind=='none' then return Has(ABILITY_BEHAVIOR_NO_TARGET) end
+    if action.kind=='none' then
+        return Has(ABILITY_BEHAVIOR_NO_TARGET) and (not displacement[c.name] or FacingDisplacement(c)~=nil)
+    end
     if action.kind=='entity' then
         if not Has(ABILITY_BEHAVIOR_UNIT_TARGET) and not Has(ABILITY_BEHAVIOR_OPTIONAL_UNIT_TARGET) then return false end
         local target=action.target
@@ -382,7 +509,8 @@ local function Allowed(c,action)
             -- 英雄专属ACTION也必须通过同一落点合法性和入场准入，不能靠建议字段绕过。
             return Has(ABILITY_BEHAVIOR_POINT) and point~=nil and type(point.x)=='number' and type(point.y)=='number'
                 and point.x==point.x and point.y==point.y and GetUnitToLocationDistance(c.bot,point)<=c.range
-                and FallenPointPassable(point) and (SafePoint(c,point,c.retreat) or CanFallenEntry(c,point))
+                and IsLocationPassable(point) and ((c.retreat and CanFallenEscape(c,point))
+                    or (not c.retreat and CanFallenEntry(c,point)))
         end
         return Has(ABILITY_BEHAVIOR_POINT) and point~=nil and type(point.x)=='number' and type(point.y)=='number'
             and point.x==point.x and point.y==point.y and GetUnitToLocationDistance(c.bot,point)<=c.range
@@ -401,7 +529,8 @@ function N.Think(bot,phase,blacklist,services)
     local name=item:GetName()
     for _,blocked in pairs(blacklist or {}) do if name==blocked then return false end end
     local slotPolicies=policies[bot:GetUnitName()]
-    local evaluate=slotPolicies and (slotPolicies[Profile.GetProfile(bot)] or slotPolicies['*'])
+    local policy=slotPolicies and (slotPolicies[Profile.GetProfile(bot)] or slotPolicies['*'])
+    local evaluate=policy and (not policy.items or policy.items[name]) and policy.evaluate
     -- 原生选择器无法由Lua按物品拦截；英雄hook必须先在其真实物品入口取得所有权。
     if N.Native[name] and bot.THD_NeutralNativeAvailable~=false then return false,'native_owner' end
     if (N.Passives[name] and not evaluate) or not item:IsFullyCastable() then return false end
@@ -432,6 +561,20 @@ function N.Think(bot,phase,blacklist,services)
         or action.kind=='location' and string.format('%.0f,%.0f',action.target.x,action.target.y) or 'self'
     print(string.format('[NeutralUse] order hero=%s item=%s phase=%s kind=%s reason=%s time=%.3f target=%s',
         bot:GetUnitName(),name,phase,action.kind,tostring(action.reason),now,targetLabel))
+    if c.pyrrhicDecision then Pyrrhic.Order(c) end
+    if c.movementDecision then
+        local decision=c.movementDecision
+        print(string.format('[NeutralMove] revision=%s hero=%s item=%s profile=%s role=%s intent=%s reason=%s key_ability=%s x=%.1f y=%.1f distance=%.1f potential_contacts=%d time=%.3f',
+            Mobility.Version,bot:GetUnitName(),name,decision.profile,decision.role,decision.intent,decision.reason,
+            decision.keyAbility,decision.point.x,decision.point.y,decision.distance,decision.contacts,now))
+    end
+    if c.name=='item_fallen_sky' and c.fallenDecision then
+        local decision=c.fallenDecision
+        print(string.format('[NeutralFallen] revision=FALLEN-ENTRY-R5-ROLE hero=%s intent=%s reason=%s hp=%.3f recent_damage=%.2f enemies=%d allies=%d pressure=%s focused=%s distance=%.1f followup_range=%.1f target_hp=%.3f time=%.3f power_ratio=%s basis=%s',
+            bot:GetUnitName(),decision.intent,decision.reason,c.hp,c.recent,decision.enemies,decision.allies,
+            tostring(c.fallenPressure or 'not_checked'),tostring(c.fallenFocused or 'not_checked'),decision.distance,decision.reach,decision.targetHealth,now,
+            decision.power and string.format('%.3f',decision.power.ratio) or 'not_checked',decision.power and decision.power.basis or 'not_checked'))
+    end
     if Trace.ENABLED then pcall(Trace.FinalSite,bot,item,'neutral_items.lua:execute',
         action.kind=='none' and 'Action_UseAbility' or action.kind=='entity' and 'Action_UseAbilityOnEntity' or 'Action_UseAbilityOnLocation',action.target,nil,action.reason) end
     return true,'issued'

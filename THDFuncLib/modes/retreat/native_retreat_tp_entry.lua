@@ -1,20 +1,15 @@
--- 供固定 7.38 原生 TeleportScroll 候选调用；只作准入和已发单保护，不下任何动作。
+-- 固定7.38原生TeleportScroll入口：TPR1保留旧回泉准入，TPR2复用共享规划/发单/生命周期。
 local E = {}
 local TP = require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/retreat_tp')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
+local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
 local REVISION = 'TP-RETREAT-ENTRY-R1'
 local FOUNTAIN_TARGET_RADIUS = 1200
-local TP_SLOTS = {5, 4, 3, 2, 1, 0, 15, 16}
 
 local function GetTPItem(bot)
-	-- 与 generic 保持相同的活跃槽位覆盖，执行复核直接读取当前物品句柄。
-	for _, slot in ipairs(TP_SLOTS) do
-		local item = bot:GetItemInSlot(slot)
-		if item ~= nil and not item:IsNull() and item:GetName() == 'item_tpscroll' then return item end
-	end
-	return nil
+	return Teleport.Item(bot)
 end
 
 local function Reply(status, reason)
@@ -114,8 +109,67 @@ local function Evaluate(bot, request)
 	return Reply(status, reason)
 end
 
+local function ReplyV2(status,reason)
+	return 'TPR2|'..status..'|'..reason..'|'..string.format('%.3f',DotaTime())
+end
+
+local function EvaluateV2(bot,request)
+	local phase,sequence,owner,x,y,z=string.match(request,
+		'^TPR2 (%a+) (%d+) (%d+) ([-+%d.eE]+) ([-+%d.eE]+) ([-+%d.eE]+)$')
+	x,y,z=tonumber(x),tonumber(y),tonumber(z)
+	if not phase or not x or not y or not z then return ReplyV2('deny','invalid_request') end
+	-- 来自现有modeThink钩子的心跳在模式Think前运行；评分分支绝不下单或停技能。
+	if phase=='tick' then return ReplyV2(Teleport.Pump(bot) and 'hold' or 'pass','lifecycle') end
+	if phase~='score' and phase~='execute' then return ReplyV2('deny','invalid_phase') end
+	if bot==nil or bot~=GetBot() or bot:IsNull() or not bot:IsAlive() or bot:IsIllusion() then
+		return ReplyV2('deny','unit_unavailable')
+	end
+	local item=GetTPItem(bot)
+	if not item or not J.CanCastAbility(item) then return ReplyV2('deny','tp_not_castable') end
+	if Actions.Protected(bot) or bot:NumQueuedActions()>0 or bot:IsRooted() or bot:IsMuted()
+		or bot:IsStunned() or bot:IsHexed() or bot:IsInvulnerable() then return ReplyV2('deny','action_protected') end
+	local goal=Vector(x,y,z)
+	local mode=bot:GetActiveMode()
+	local home=J.GetLocationToLocationDistance(goal,J.GetTeamFountain())<=FOUNTAIN_TARGET_RADIUS
+	local purpose,lane=home and 'home' or 'support',nil
+	if not home then
+		if mode==BOT_MODE_DEFEND_TOWER_TOP then purpose,lane='defend',LANE_TOP
+		elseif mode==BOT_MODE_DEFEND_TOWER_MID then purpose,lane='defend',LANE_MID
+		elseif mode==BOT_MODE_DEFEND_TOWER_BOT then purpose,lane='defend',LANE_BOT
+		elseif J.IsPushing(bot) then purpose='push'
+		elseif mode==BOT_MODE_LANING or mode==BOT_MODE_FARM then purpose='farm' end
+	end
+	if home and (mode==BOT_MODE_RETREAT or J.IsRetreating(bot)) then
+		local motive,reason=Consider(bot,item)
+		if not motive then return ReplyV2('deny',reason or 'retreat_unavailable') end
+	elseif bot:WasRecentlyDamagedByAnyHero(2) or #bot:GetNearbyHeroes(1200,true,BOT_MODE_NONE)>0 then
+		return ReplyV2('deny','unsafe_departure')
+	end
+	local context=Teleport.Context(bot,purpose,lane)
+	context.owner='native';context.fresh=phase=='execute'
+	-- 原生候选可能逐帧评分；短缓存只用于评分，真正执行总是重新选点。
+	local cached=bot.THD_NativeTPPlan
+	local plan,reason
+	if phase=='score' and cached and DotaTime()>=cached.at and DotaTime()-cached.at<0.3
+		and cached.item==item and cached.mode==mode and cached.team==bot:GetTeam()
+		and J.GetLocationToLocationDistance(cached.goal,goal)<100 then
+		plan,reason=cached.plan,cached.reason
+	else
+		plan,reason=Teleport.Plan(bot,item,goal,context)
+		if phase=='score' then bot.THD_NativeTPPlan={at=DotaTime(),item=item,mode=mode,team=bot:GetTeam(),goal=goal,plan=plan,reason=reason} end
+	end
+	if not plan then return ReplyV2('deny',reason or 'no_safe_landing') end
+	if phase=='score' then return ReplyV2('allow','shared_plan') end
+	plan.nativeSequence=sequence
+	local state,issueReason=Teleport.Issue(bot,item,plan)
+	if not state then return ReplyV2('deny',issueReason or 'issue_rejected') end
+	-- TPR2的handled要求新DLL停止原生Execute，防止Lua发单后又提交旧落点。
+	return ReplyV2('handled','shared_order_submitted')
+end
+
 function E.Think(bot, request)
-	local ok, response = pcall(Evaluate, bot, request)
+	local v2=type(request)=='string' and string.sub(request,1,5)=='TPR2 '
+	local ok, response = pcall(v2 and EvaluateV2 or Evaluate, bot, request)
 	if ok then return response end
 	-- 只拒绝当前 TP 候选；不清动作，不中断英雄已有前摇或持续施法。
 	local now = DotaTime()
@@ -123,7 +177,7 @@ function E.Think(bot, request)
 		if bot ~= nil and not bot:IsNull() then bot.THD_NativeRetreatTPErrorAt = now end
 		print('[BOT][RetreatTP] revision='..REVISION..' event=callback_error detail='..tostring(response))
 	end
-	return Reply('deny', 'lua_callback_error')
+	return (v2 and ReplyV2 or Reply)('deny', 'lua_callback_error')
 end
 
 return E

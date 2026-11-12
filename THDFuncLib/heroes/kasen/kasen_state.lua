@@ -12,7 +12,7 @@ local Profiles = require(GetScriptDirectory() .. '/THDFuncLib/bot_profile')
 local SkillMovement = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/skill_avoidance')
 require(GetScriptDirectory() .. '/thd2_item_usage')
 local K = {}
-K.RUN = 'KASEN-CONTROL-20261018-R2'
+K.RUN = 'KASEN-CAST-OPEN-20261031-R6'
 local Q, W, E = 'ability_thdots_kasen01', 'ability_thdots_kasen02', 'ability_thdots_kasen03'
 local R, RX = 'ability_thdots_kasen04', 'ability_thdots_kasen04_ex'
 local EX, GAZE = 'ability_thdots_kasenEx', 'ability_thdots_kasen04_ex_WBC'
@@ -100,6 +100,14 @@ local function Ready(bot, name)
 	return ability
 end
 
+local function NormalAbility(bot, name)
+	local ability = Ability(bot, name)
+	-- 影态会隐藏/禁用常态技能，切回规划只检查其等级、冷却和实际魔法。
+	if ability == nil or ability:IsNull() or ability:GetLevel() == 0 or bot:IsSilenced()
+	or not ability:IsCooldownReady() or bot:GetMana() < ability:GetManaCost() then return nil end
+	return ability
+end
+
 local function Valid(bot, unit)
 	return unit ~= nil and not unit:IsNull() and unit:CanBeSeen() and unit:IsAlive()
 		and unit:GetTeam() ~= bot:GetTeam() and not unit:IsInvulnerable()
@@ -128,6 +136,7 @@ local function Context(bot)
 	for _, unit in ipairs(c.enemies) do if unit == proper then c.target = unit; break end end
 	c.retreat = J.IsSeriouslyRetreating(bot)
 	c.pressure = bot:WasRecentlyDamagedByAnyHero(2)
+	c.laning = bot:GetActiveMode() == BOT_MODE_LANING
 	c.at = now
 	bot.THD_KasenContext = c
 	return c
@@ -149,36 +158,6 @@ local function SafeAt(bot, point)
 	return true
 end
 
-local function Survive(bot, c, seconds, remaining)
-	local damage = 0
-	for _, enemy in ipairs(c.enemies) do
-		if GetUnitToUnitDistance(bot, enemy) <= enemy:GetAttackRange() + 300 then
-			local amount = Power.EstimateAttackDamage(enemy, bot, seconds, 1, nil)
-			if amount == nil then return false, 'threat_unknown' end
-			damage = damage + amount
-		end
-	end
-	-- 这里只用可见普攻的保守下界筛除明显危险，不把吸伤技能当作无敌。
-	return remaining > damage + bot:GetMaxHealth() * 0.15, 'incoming_damage'
-end
-
-local function Budget(bot, ability, request, c)
-	if ability:IsItem() then return true end
-	local remaining = bot:GetHealth()
-	if K.Form(bot) == 'complete' then
-		remaining = remaining * 0.85
-		local floor = request.farm and 0.60 or request.emergency and 0.15 or 0.35
-		if remaining < bot:GetMaxHealth() * floor then return false, 'health_budget' end
-	end
-	if request.farm then
-		local q = Ability(bot, Q)
-		if bot:GetMana() < ability:GetManaCost() + (q and q:GetManaCost() or 160) then return false, 'mana_reserve' end
-	end
-	local lock = ability:GetName() == Q and ability:GetChannelTime() + ability:GetCastPoint()
-		or ability:GetName() == RX and Special(ability, 'duration', 3) or ability:GetCastPoint() + 0.35
-	return Survive(bot, c, math.max(0.5, lock), remaining)
-end
-
 local function Point(bot, target, range)
 	local origin, location = bot:GetLocation(), target:GetLocation()
 	local distance = Geometry.Distance(origin, location)
@@ -188,6 +167,24 @@ end
 
 local function Disabled(unit)
 	return unit:IsStunned() or unit:IsHexed() or unit:IsNightmared()
+end
+
+local function HeroThreat(bot, c, pursuitRadius)
+	-- 仅用本Bot可见的攻击者/来袭弹道；同帧复用弹道结果，不要求先掉血。
+	if c.incomingHero == nil then
+		c.incomingHero = false
+		for _, projectile in pairs(bot:GetIncomingTrackingProjectiles() or {}) do
+			local source = projectile.caster
+			if source ~= nil and not source:IsNull() and source:CanBeSeen()
+			and source:GetTeam() ~= bot:GetTeam() and source:IsHero() then c.incomingHero = true; break end
+		end
+	end
+	if c.incomingHero then return true end
+	for _, enemy in ipairs(c.enemies) do
+		if not Disabled(enemy) and enemy:GetAttackTarget() == bot
+		and GetUnitToUnitDistance(bot, enemy) <= (pursuitRadius or enemy:GetAttackRange()+150) then return true end
+	end
+	return false
 end
 
 local function CountArea(c, point, radius)
@@ -208,6 +205,31 @@ local function CountLine(bot, units, point, width, length)
 		and Geometry.SegmentDistanceToPoint(origin, finish, unit:GetLocation()) <= width then count = count + 1 end
 	end
 	return count
+end
+
+local function IsPushMode(mode)
+	return mode == BOT_MODE_PUSH_TOWER_TOP or mode == BOT_MODE_PUSH_TOWER_MID or mode == BOT_MODE_PUSH_TOWER_BOT
+end
+
+local function FarmAllowed(bot, c, request)
+	local mode = bot:GetActiveMode()
+	local pushing = IsPushMode(mode)
+	-- 清兵只能从推线建立；自身规避模式接管施法时，沿用该任务或已确认切回的短接续来源。
+	if not pushing and mode == BOT_MODE_EVASIVE_MANEUVERS and request ~= nil and IsPushMode(request.pushMode) then
+		local followup = bot.THD_KasenFollowup
+		pushing = bot.THD_KasenAction == request or (followup ~= nil and followup.farm
+			and followup.pushMode == request.pushMode and DotaTime() <= followup.expires)
+	end
+	return pushing and not c.retreat and not c.pressure and c.nearest > 700 and SafeAt(bot, bot:GetLocation())
+end
+
+local function FarmLocation(bot, c)
+	if not FarmAllowed(bot, c) then return nil end
+	local creeps = bot:GetNearbyLaneCreeps(1200, true)
+	for _, creep in pairs(creeps) do
+		if Valid(bot, creep) and CountLine(bot, creeps, creep:GetLocation(), 120, 1200) >= 3 then return creep:GetLocation() end
+	end
+	return nil
 end
 
 local function FirstTickKills(bot, ability, target)
@@ -265,7 +287,7 @@ local function ControlWindow(bot, c, request, ability, target, location, origin)
 		or (request.reason == 'kill' or request.reason == 'kill_first_tick') and 'kill'
 		or request.emergency and 'emergency' or nil
 	-- 接管/转身只取小幅估计余量；发单时接管已完成，重新用实时前摇和距离计算。
-	local delay = ability:GetCastPoint() + (request.acquiredAt and 0 or 0.10)
+	local delay = ability:GetCastPoint() + (request.setupDelay or 0) + (request.acquiredAt and 0 or 0.10)
 	if not bot:IsFacingLocation(location or target:GetLocation(), 20) then delay = delay + 0.10 end
 	if request.name == W then delay = delay + Geometry.Distance(origin, target:GetLocation()) / 1200 end
 	local result = {decision='UNKNOWN', covered=0, ready=0, recheckAfter=math.huge, impactDelay=delay}
@@ -288,6 +310,31 @@ local function ControlWindow(bot, c, request, ability, target, location, origin)
 	if result.ready > 0 then result.decision = 'ALLOW'
 	elseif result.recheckAfter < math.huge then result.decision = 'DEFER' end
 	return result
+end
+
+local function NormalAction(bot, c, target, emergency, onlyName)
+	if not Valid(bot, target) or target:IsMagicImmune() then return nil end
+	local ex = Ability(bot, EX)
+	local setup = ex and ex:GetCastPoint() or 0.8
+	local distance = GetUnitToUnitDistance(bot, target)
+	for _, name in ipairs({R, Q, E}) do
+		local ability = (onlyName == nil or onlyName == name) and NormalAbility(bot, name) or nil
+		if ability ~= nil and (not emergency or name ~= E) then
+			local range = ability:GetCastRange()
+			local location = Point(bot, target, range)
+			local covered = name == Q and distance <= range + ability:GetAOERadius()
+				and CountArea(c, location, ability:GetAOERadius()) > 0
+				or name ~= Q and distance <= range
+				and CountLine(bot, {target}, location, name == R and Special(ability, 'path_radius', 150) or 120,
+					name == R and Special(ability, 'cast_range', 500) or 1200) > 0
+			if covered then
+				-- 切回本身有前摇，接控建议必须计入这段准备时间。
+				local request = {name=name, reason=emergency and 'rescue' or 'combat_control', emergency=emergency, setupDelay=setup}
+				if name == E or ControlWindow(bot, c, request, ability, target, location).decision ~= 'DEFER' then return name end
+			end
+		end
+	end
+	return nil
 end
 
 local function RetryKey(request)
@@ -357,6 +404,13 @@ local function Finish(bot, reason)
 	bot.THD_KasenAction, bot.THD_KasenActionUntil = nil, nil
 end
 
+local function QOrderPending(bot, state, ability)
+	if state.name ~= Q or ability == nil or ability:IsNull()
+	or bot:GetCurrentActionType() ~= BOT_ACTION_TYPE_USE_ABILITY then return false end
+	local active = bot:GetCurrentActiveAbility()
+	return active == nil or active == ability
+end
+
 function K.Update(bot)
 	if not K.IsHero(bot) then return nil end
 	StoneFlight.Update(bot)
@@ -392,6 +446,14 @@ function K.Update(bot)
 	-- Ex必须以实际目标形态确认，看到前摇不代表变身已经生效。
 	if state.name == EX and form == state.expectedForm then
 		K.Log(bot, 'form_confirmed', state.expectedForm, state.name, state)
+		if not state.effectConfirmed and form == 'normal' and state.returnFollowup then
+			-- 先确认真实形态改变，再接续切回时选定的技能；失败变身不能生成后续动作。
+			bot.THD_KasenFollowup = {name=state.followup, targetID=state.targetID, kind='point',
+				reason=state.emergency and 'rescue' or state.followupReason or state.followup == E and (state.followupFarm and 'wave_clear' or 'combat_wave') or 'combat_control',
+				emergency=state.emergency, formReturn=true, farm=state.followupFarm, location=state.followupLocation,
+				pushMode=state.pushMode, expires=now+1.5}
+			K.Log(bot, 'form_followup_ready', state.reason, state.followup, state)
+		end
 		state.effectConfirmed = true
 	end
 	if live then
@@ -411,6 +473,17 @@ function K.Update(bot)
 	end
 	if state.confirmed then Finish(bot, 'cast_ended'); return nil end
 	if now > state.confirmUntil then
+		-- Q仍在执行转身/接近订单时保留接管，固定截止时间不因轮询续期。
+		local pendingQ = QOrderPending(bot, state, ability)
+		if pendingQ and now < state.startDeadline and not Disabled(bot) and not bot:IsSilenced()
+		and ability:IsCooldownReady() and bot:GetMana() >= ability:GetManaCost() then
+			if not state.startWaitLogged then
+				K.Log(bot, 'cast_start_wait', 'q_order_pending', state.name, state, 'deadline='..tostring(state.startDeadline))
+				state.startWaitLogged = true
+			end
+			return state
+		end
+		if pendingQ and now >= state.startDeadline then bot:Action_ClearActions(false) end
 		local confirmed = ability ~= nil and ability:GetCooldownTimeRemaining() > 0
 			or (state.name == 'item_horse_king' and bot:HasModifier(HORSE) == state.wanted)
 		if not confirmed and ControlTrace.ENABLED then pcall(ControlTrace.CastFailure, bot, ability, state) end
@@ -468,8 +541,8 @@ local function SafeJump(bot, c, point, retreat)
 		for _, tower in ipairs(observation.towers) do if Geometry.PointInCircle(point, tower, 96) then return false end end
 		return nearest > c.nearest + 100
 	end
-	return c.localEnemies <= c.localAllies and enemies <= allies
-		and bot:GetHealth() / bot:GetMaxHealth() >= 0.55 and SafeAt(bot, point)
+	-- 进场仍检查落点和人数，但不再用当前生命比例拦住后续技能。
+	return c.localEnemies <= c.localAllies and enemies <= allies and SafeAt(bot, point)
 end
 
 local function FindTarget(c, id)
@@ -485,19 +558,14 @@ local function JumpControl(bot, c, target, landing)
 	if target == nil or target:IsMagicImmune() then return nil end
 	local w = Ready(bot, W)
 	if w and Geometry.Distance(landing, target:GetLocation()) <= w:GetCastRange()
-	and Budget(bot, w, {}, c)
-	and ControlWindow(bot, c, {name=W, reason='chase'}, w, target, nil, landing).decision == 'ALLOW' then return W end
+	and ControlWindow(bot, c, {name=W, reason='chase'}, w, target, nil, landing).decision ~= 'DEFER' then return W end
 	local q = Ready(bot, Q)
-	local follow = false
-	for _, ally in ipairs(c.allies) do if GetUnitToUnitDistance(ally, target) <= 700 then follow = true end end
 	if q and Geometry.Distance(landing, target:GetLocation()) <= q:GetCastRange()
-	and (follow or CountArea(c, target:GetLocation(), q:GetAOERadius()) >= 2)
-	and Budget(bot, q, {}, c)
-	and ControlWindow(bot, c, {name=Q, reason='group_control'}, q, target, target:GetLocation(), landing).decision == 'ALLOW' then return Q end
+	and ControlWindow(bot, c, {name=Q, reason='combat_control'}, q, target, target:GetLocation(), landing).decision ~= 'DEFER' then return Q end
 	return nil
 end
 
-local EvaluateNormalControl, AbsorbValue
+local EvaluateNormalControl, AbsorbValue, GazeValue
 
 local function Validate(bot, state, c)
 	local function Reject(reason, advice) return nil, nil, nil, reason, advice end
@@ -516,28 +584,26 @@ local function Validate(bot, state, c)
 	if state.name == W and state.reason == 'chase' and state.emergency
 	and not RescueThreat(bot, c, target) then return Reject('rescue_ended') end
 	if state.name == W and state.reason == 'kill' and not StoneKills(ability, target) then return Reject('kill_value_lost') end
-	if not state.emergency and not state.farm and not ability:IsItem() then
-		if c.retreat then return Reject('serious_retreat') end
-		if c.localEnemies > c.localAllies then return Reject('numbers_changed') end
-	end
-	if state.name == Q or state.name == RX or state.name == EX then
-		if not SafeAt(bot, bot:GetLocation()) then return Reject('tower_unsafe') end
-	end
+	-- 本轮放开普通技能：血量、人数和当前塔区不再否决施法；位移与清线各自保留现场检查。
 	if state.name == EX then
 		if state.form ~= K.Form(bot) then return Reject('form_changed') end
-		if state.form == 'normal' and bot:GetHealth() / bot:GetMaxHealth() < 0.55 then return Reject('entry_health') end
-		if state.reason == 'rescue_normal' then
-			local q = Ability(bot, Q)
-			if target == nil or GetUnitToUnitDistance(bot, target) > 500 then return Reject('range_changed') end
-			if q == nil or q:GetLevel() == 0 or not q:IsCooldownReady() or bot:GetMana() < q:GetManaCost() then return Reject('rescue_q_unavailable') end
+		if state.form == 'shadow' then
+			local index = bot:GetModifierByName(SHADOW)
+			-- 临近自然到期时直接等恢复，避免前摇结束后反而再次切入影态。
+			if index < 0 or bot:GetModifierRemainingDuration(index) <= ability:GetCastPoint() + 0.10 then return Reject('form_expiring') end
 		end
-		if state.reason == 'farm_normal' and (#c.enemies > 0 or #bot:GetNearbyLaneCreeps(1200, true) < 3) then return Reject('farm_changed') end
+		if state.reason == 'rescue_normal' then
+			if target == nil or not RescueThreat(bot, c, target) then return Reject('rescue_ended') end
+		end
+		if state.returnFollowup then
+			if not state.emergency and c.retreat then return Reject('normal_return_retreat') end
+			if state.followupFarm then
+				if NormalAbility(bot, E) == nil or not FarmAllowed(bot, c, state) or state.followupLocation == nil
+				or CountLine(bot, bot:GetNearbyLaneCreeps(1200, true), state.followupLocation, 120, 1200) < 3 then return Reject('farm_changed') end
+			elseif NormalAction(bot, c, target, state.emergency, state.followup) == nil then return Reject('normal_opportunity_lost') end
+		end
 		if state.reason == 'shadow_commit' then
-			local w = Ability(bot, W)
 			if target == nil or GetUnitToUnitDistance(bot, target) > 700 then return Reject('range_changed') end
-			if w == nil or w:GetLevel() == 0 or not w:IsCooldownReady() or bot:GetMana() < w:GetManaCost() then return Reject('followup_w_unavailable') end
-			-- 候选与接管均按同一套实际控制收益复核，不用Q/R单纯就绪挡住影态。
-			if EvaluateNormalControl(bot, c, target) ~= nil then return Reject('normal_control_available') end
 		end
 	end
 	local location = state.location
@@ -556,34 +622,29 @@ local function Validate(bot, state, c)
 		location = Point(bot, target, ability:GetCastRange())
 		if state.name == Q then
 			if CountArea(c, location, ability:GetAOERadius()) == 0 then return Reject('q_coverage_lost') end
-			if state.reason == 'group_control' then
-				local follow = false
-				for _, ally in ipairs(c.allies) do if GetUnitToUnitDistance(ally, target) <= 700 then follow = true end end
-				if not follow and CountArea(c, location, ability:GetAOERadius()) < 2 then return Reject('q_value_lost') end
-			end
 		elseif CountLine(bot, {target}, location, state.name == R and Special(ability, 'path_radius', 150) or 120,
 			state.name == R and Special(ability, 'cast_range', 500) or 1200) == 0 then return Reject('line_coverage_lost') end
-		if state.reason == 'team_control' and CountLine(bot, c.enemies, location, Special(ability,'path_radius',150), ability:GetCastRange()) < 2 then return Reject('r_value_lost') end
 		if state.reason == 'kill_first_tick' and not FirstTickKills(bot, ability, target) then return Reject('kill_value_lost') end
 	end
 	if state.farm then
-		if #c.enemies > 0 or c.retreat or not SafeAt(bot, bot:GetLocation()) then return Reject('farm_unsafe') end
+		if not FarmAllowed(bot, c, state) then return Reject('farm_unsafe') end
 		if CountLine(bot, bot:GetNearbyLaneCreeps(1200, true), location, 120, 1200) < 3 then return Reject('farm_coverage_lost') end
 	end
 	if state.name == RX then
-		local useful, reason = AbsorbValue(bot, c, ability, state.emergency)
+		local useful, reason = AbsorbValue(bot, c, state)
+		if not useful then return Reject(reason) end
+	elseif state.name == GAZE then
+		local useful, reason = GazeValue(bot, c, ability, state)
 		if not useful then return Reject(reason) end
 	end
 	if state.name == 'item_horse_king' and bot:HasModifier(HORSE) == state.wanted then return Reject('toggle_already_set') end
-	-- 只为通过距离/形态/收益初筛的候选计算详细威胁，避免紧急扫描放大开销。
-	local budgetOK, budgetReason = Budget(bot, ability, state, c)
-	if not budgetOK then return Reject(budgetReason or 'health_budget') end
+	-- 技能是否可支付只由Ready检查实际魔法和冷却，不再预扣生命或保留清线魔法预算。
 	if state.name == Q or state.name == W or state.name == R then
 		-- 普通、跳跃后接招与实际发单复用同一建议；救命/打断/收割仍经上方实时复核。
 		local advice = ControlWindow(bot, c, state, ability, target, location)
-		if state.reason == 'team_control' and advice.covered < 2 then return Reject('r_value_lost') end
-		if advice.decision ~= 'ALLOW' then
-			return Reject(advice.decision == 'DEFER' and 'control_defer' or 'control_unknown', advice)
+		-- 只等待已经确认的控制尾段；时长不可读时允许正常出手。
+		if advice.decision == 'DEFER' then
+			return Reject('control_defer', advice)
 		end
 	end
 	return ability, target, location
@@ -607,78 +668,80 @@ EvaluateNormalControl = function(bot, c, target, remember)
 	if q then
 		qReason = 'no_value'
 		if distance <= q:GetCastRange() + q:GetAOERadius() then
-			local follow = false
-			for _, ally in ipairs(c.allies) do if GetUnitToUnitDistance(ally, target) <= 700 then follow = true end end
-			if follow or CountArea(c, Point(bot, target, q:GetCastRange()), q:GetAOERadius()) >= 2 then
-				local candidate = Request(bot, Q, 'group_control', target, {kind='point'})
-				local ability, _, _, rejected, advice = Validate(bot, candidate, c)
-				if ability then qRequest, qReason = candidate, 'group_control' else qReason = rejected end
-				if remember then RememberControl(bot, candidate, advice) end
-			end
+			-- 单目标战斗也使用Q，不再要求多人覆盖或附近队友跟进。
+			local reason = c.laning and 'lane_harass' or CountArea(c, Point(bot, target, q:GetCastRange()), q:GetAOERadius()) >= 2 and 'group_control' or 'combat_control'
+			local candidate = Request(bot, Q, reason, target, {kind='point'})
+			local ability, _, _, rejected, advice = Validate(bot, candidate, c)
+			if ability then qRequest, qReason = candidate, reason else qReason = rejected end
+			if remember then RememberControl(bot, candidate, advice) end
 		else qReason = 'out_of_range' end
 	end
 	if r then
 		rReason = 'no_value'
 		if distance <= r:GetCastRange() then
 			local kill = FirstTickKills(bot, r, target)
-			if kill or CountLine(bot, c.enemies, target:GetLocation(), Special(r,'path_radius',150), r:GetCastRange()) >= 2 then
-				local candidate = Request(bot, R, kill and 'kill_first_tick' or 'team_control', target, {kind='point'})
-				local ability, _, _, rejected, advice = Validate(bot, candidate, c)
-				if ability then rRequest, rReason = candidate, candidate.reason else rReason = rejected end
-				if remember then RememberControl(bot, candidate, advice) end
-			end
+			local multiple = CountLine(bot, c.enemies, target:GetLocation(), Special(r,'path_radius',150), r:GetCastRange()) >= 2
+			local candidate = Request(bot, R, kill and 'kill_first_tick' or c.laning and 'lane_harass' or multiple and 'team_control' or 'combat_control', target, {kind='point'})
+			local ability, _, _, rejected, advice = Validate(bot, candidate, c)
+			if ability then rRequest, rReason = candidate, candidate.reason else rReason = rejected end
+			if remember then RememberControl(bot, candidate, advice) end
 		else rReason = 'out_of_range' end
 	end
 	return rRequest or qRequest, qReason, rReason
 end
 
-AbsorbValue = function(bot, c, ability, emergency)
-	local health = bot:GetHealth()/bot:GetMaxHealth()
-	if not c.pressure or c.nearest > 600 or not bot:WasRecentlyDamagedByAnyHero(0.8) then return false, 'absorb_pressure_lost' end
-	-- 救命分支保持快速高优先级；普通擦伤不能借emergency绕过三秒停手的收益门槛。
-	if emergency then return health < 0.40, 'absorb_not_lifesaving' end
-	if c.retreat or health > 0.70 then return false, 'absorb_no_commit' end
-	local duration, radius = Special(ability, 'duration', 3), Special(ability, 'radius', 400)
-	local attackers, staying, incoming, victim = 0, 0, 0, nil
-	for _, enemy in ipairs(c.enemies) do
-		if Valid(bot, enemy) then
-			local distance = GetUnitToUnitDistance(bot, enemy)
-			if not Disabled(enemy) and not enemy:IsDisarmed() and enemy:GetAttackTarget() == bot
-			and distance <= enemy:GetAttackRange()+100 and bot:WasRecentlyDamagedByHero(enemy, 0.8) then
-				local damage = Power.EstimateAttackDamage(enemy, bot, duration, 1, nil)
-				if damage == nil then return false, 'absorb_pressure_unknown' end
-				attackers, incoming = attackers+1, incoming+damage
-				-- 只用可见短期移动与仍在攻击的事实估计留场，不承诺R/W能锁满整个自锁期。
-				if not enemy:IsMagicImmune() and distance <= radius-75 and enemy:IsFacingLocation(bot:GetLocation(), 45)
-				and Geometry.Distance(bot:GetLocation(), enemy:GetExtrapolatedLocation(0.5)) <= radius-25 then
-					staying, victim = staying+1, victim or enemy
-				end
-			end
-		end
+AbsorbValue = function(bot, c, state)
+	-- 吸伤不受结束爆发半径约束；近2秒受伤或明确来袭即可，仍不设生命门槛。
+	if c.pressure or HeroThreat(bot, c) then return true end
+	-- 只承接建立候选时的半秒证据，不因接管复核反复延长。
+	if state ~= nil and DotaTime() <= (state.absorbUntil or -90) then return true end
+	return false, 'absorb_pressure_lost'
+end
+
+GazeValue = function(bot, c, ability, state)
+	if bot:HasModifier('modifier_thdots_kasen04ex_WBC') then return false, 'gaze_active' end
+	local radius = math.max(Special(ability, 'radius', 1200), ability:GetAOERadius())
+	local retreating = c.retreat or bot:GetActiveMode() == BOT_MODE_RETREAT
+	if state.gazeRetreat then
+		-- 自身规避接管不抹掉撤退用途；实际转入其他模式则释放这次候选。
+		if not retreating and not (state.phase == 'await_mode' and bot:GetActiveMode() == BOT_MODE_EVASIVE_MANEUVERS) then return false, 'gaze_retreat_ended' end
+		if (c.pressure and c.nearest <= radius) or HeroThreat(bot, c, radius) then return true end
+		return false, 'gaze_pursuit_lost'
 	end
-	if attackers < 2 or staying == 0 then return false, 'absorb_contact_unreliable' end
-	local lostAttacks = victim:IsAttackImmune() and 0 or Power.EstimateAttackDamage(bot, victim, duration, 1, nil)
-	if lostAttacks == nil or incoming < math.max(bot:GetMaxHealth()*0.18, lostAttacks) then return false, 'absorb_low_value' end
-	-- 普通反击让位于当前能执行或正在等尾段的短控制，避免固定R->RX。
-	local targets = {victim}
-	if c.target ~= nil and c.target ~= victim then table.insert(targets, c.target) end
-	for _, enemy in ipairs(targets) do
-		local control, qReason, rReason = EvaluateNormalControl(bot, c, enemy)
-		if control ~= nil or qReason == 'control_defer' or rReason == 'control_defer' then return false, 'absorb_control_available' end
-		local w = Ready(bot, W)
-		if w and not enemy:IsMagicImmune() and GetUnitToUnitDistance(bot, enemy) <= w:GetCastRange() then
-			local request = Request(bot, W, 'chase', enemy, {kind='entity'})
-			local ready, _, _, rejected = Validate(bot, request, c)
-			if ready ~= nil or rejected == 'control_defer' then return false, 'absorb_control_available' end
-		end
-	end
+	if retreating then return false, 'gaze_retreat_changed' end
+	if c.nearest > radius then return false, 'gaze_out_of_range' end
 	return true
+end
+
+local function NormalReturn(bot, c)
+	if K.Form(bot) ~= 'shadow' or Ready(bot, EX) == nil or c.retreat then return nil end
+	-- 普通切回留出一次影态起手时间；救援路径不受这段短驻留限制。
+	if DotaTime() - (bot.THD_KasenFormSince or DotaTime()) < 2 then return nil end
+	local target, w, rx = c.target, Ready(bot, W), Ready(bot, RX)
+	-- 与实际W路径保持一致：仅仅冷却好，或仍需等待接控，都不足以持续保留影态。
+	if (c.combat or c.laning) and target ~= nil and not target:IsMagicImmune() and w ~= nil and GetUnitToUnitDistance(bot, target) <= w:GetCastRange()
+	and ControlWindow(bot, c, {name=W, reason='chase'}, w, target, nil).decision ~= 'DEFER' then return nil end
+	if rx ~= nil and AbsorbValue(bot, c) then return nil end
+	local name = NormalAction(bot, c, target, false)
+	if name ~= nil then
+		return Request(bot, EX, name == E and 'normal_wave' or 'normal_control', target,
+			{returnFollowup=true, followup=name, followupReason=c.laning and 'lane_harass' or nil})
+	end
+	local location = NormalAbility(bot, E) ~= nil and FarmLocation(bot, c) or nil
+	if location ~= nil then
+		return Request(bot, EX, 'farm_normal', nil,
+			{returnFollowup=true, followup=E, followupFarm=true, followupLocation=location, pushMode=bot:GetActiveMode()})
+	end
+	return nil
 end
 
 function K.GetDesire(bot)
 	local state = K.Update(bot)
 	if state == nil then return K.IsProtected(bot) and BOT_MODE_DESIRE_ABSOLUTE or BOT_MODE_DESIRE_NONE end
-	if state.phase ~= 'await_mode' then return BOT_MODE_DESIRE_ABSOLUTE end
+	-- 紧急切回和万宝槌加速撤退取得短暂独占余量，避开与原生撤退1.0平分。
+	local returnFlow = state.returnFollowup or state.formReturn
+	local urgentFlow = state.emergency and (returnFlow or state.gazeRetreat)
+	if state.phase ~= 'await_mode' then return (returnFlow or state.gazeRetreat) and BOT_MODE_DESIRE_ABSOLUTE+0.01 or BOT_MODE_DESIRE_ABSOLUTE end
 	if J.IsTowerEscapeActive(bot) or SkillMovement.IsActive(bot) then Finish(bot, 'safety_owner'); return BOT_MODE_DESIRE_NONE end
 	local ability, _, _, rejected, advice = Validate(bot, state, Context(bot))
 	if ability == nil then
@@ -686,7 +749,7 @@ function K.GetDesire(bot)
 		Finish(bot, rejected or 'mission_or_safety_changed')
 		return BOT_MODE_DESIRE_NONE
 	end
-	return state.emergency and BOT_MODE_DESIRE_ABSOLUTE or 0.98
+	return urgentFlow and BOT_MODE_DESIRE_ABSOLUTE+0.01 or state.emergency and BOT_MODE_DESIRE_ABSOLUTE or 0.98
 end
 
 function K.Think(bot)
@@ -707,8 +770,9 @@ function K.Think(bot)
 	state.phase = 'issued'
 	state.issuedAt = now
 	state.confirmUntil = now + ability:GetCastPoint() + 0.35
+	state.startDeadline = state.name == Q and now + ability:GetCastPoint() + 1.25 or state.confirmUntil
 	state.expires = state.confirmUntil + (state.name == Q and ability:GetChannelTime() or state.name == RX and Special(ability, 'duration', 3) or 0)
-	bot.THD_KasenActionUntil = state.confirmUntil
+	bot.THD_KasenActionUntil = state.startDeadline
 	-- 取得模式后清除旧队列，再只提交一次技能/物品；已开始的生命周期不走这里。
 	bot:Action_ClearActions(false)
 	Actions.Forget(bot)
@@ -738,6 +802,30 @@ local function DefensiveItems(bot, Cast, emergency)
 	return false
 end
 
+local function TryGaze(bot, c, Cast, retreat)
+	local ability, unavailable = Ready(bot, GAZE)
+	local retreating = c.retreat or bot:GetActiveMode() == BOT_MODE_RETREAT
+	local purpose = retreat and retreating or not retreat and not retreating and (c.combat or c.laning)
+	local options = {gazeRetreat=retreat, emergency=retreat}
+	local useful, rejected = false, 'gaze_no_purpose'
+	if purpose and ability ~= nil then useful, rejected = GazeValue(bot, c, ability, options) end
+	-- 万宝槌生效后低频记录真实可用性，区分隐藏/未学/冷却/缺蓝与用途未满足。
+	if bot:HasModifier('modifier_item_wanbaochui') and DotaTime() >= (bot.THD_KasenGazeTraceAt or -90) then
+		bot.THD_KasenGazeTraceAt = DotaTime()+5
+		local raw = Ability(bot, GAZE)
+		if raw ~= nil and not raw:IsNull() then
+			K.Log(bot, 'gaze_opportunity', unavailable or (useful and 'gaze_available' or rejected), GAZE, {},
+				string.format('level=%d hidden=%d activated=%d castable=%d cooldown=%.2f mana=%.1f cost=%d radius=%.1f nearest=%.1f retreat=%d mode=%d',
+					raw:GetLevel(), raw:IsHidden() and 1 or 0, raw:IsActivated() and 1 or 0, raw:IsFullyCastable() and 1 or 0,
+					raw:GetCooldownTimeRemaining(), bot:GetMana(), raw:GetManaCost(), math.max(Special(raw,'radius',1200),raw:GetAOERadius()),
+					c.nearest, retreating and 1 or 0, bot:GetActiveMode()))
+		else K.Log(bot, 'gaze_opportunity', 'missing_ability', GAZE, {}) end
+	end
+	if not useful then return false end
+	local chase = c.target ~= nil and GetUnitToUnitDistance(bot, c.target) > bot:GetAttackRange()+150
+	return Cast(GAZE, retreat and 'gaze_retreat' or c.laning and 'lane_harass' or chase and 'gaze_chase' or 'gaze_engage', nil, options)
+end
+
 local function Emergency(bot, c, Cast)
 	local q, w, r = Ready(bot, Q), Ready(bot, W), Ready(bot, R)
 	-- 紧急路径只扫可见英雄和已具备的控制；不做清线、变身收益或库存整理。
@@ -749,6 +837,8 @@ local function Emergency(bot, c, Cast)
 			if r and distance <= r:GetCastRange() and Cast(R, 'interrupt', enemy, {kind='point', emergency=true}) then return true end
 		end
 	end
+	-- 先用移速增益拉开追兵，不必等受伤，也不让普通救援/物品/RX自锁抢掉窗口。
+	if (c.retreat or bot:GetActiveMode() == BOT_MODE_RETREAT) and TryGaze(bot, c, Cast, true) then return true end
 	local threatened
 	for _, enemy in ipairs(c.enemies) do
 		if RescueThreat(bot, c, enemy) then threatened = enemy end
@@ -762,9 +852,7 @@ local function Emergency(bot, c, Cast)
 	local pressured = c.pressure and c.nearest <= 1000 and bot:GetHealth()/bot:GetMaxHealth() < 0.70
 	if pressured and DefensiveItems(bot, Cast, true) then return true end
 	local rx = Ready(bot, RX)
-	if rx and AbsorbValue(bot, c, rx, true) and Cast(RX, 'absorb_save', nil, {emergency=true}) then return true end
-	if c.retreat and c.pressure and c.nearest <= 800 and not bot:HasModifier('modifier_thdots_kasen04ex_WBC')
-	and Cast(GAZE, 'stone_gaze', nil, {emergency=true}) then return true end
+	if rx and AbsorbValue(bot, c) and Cast(RX, 'absorb_save', nil, {emergency=true, absorbUntil=DotaTime()+0.5}) then return true end
 	local jump = Ready(bot, 'item_nb9ball') or Ready(bot, 'item_wanmeitiaoyuezhuangzhi')
 	if c.retreat and c.pressure and c.target and not bot:IsRooted() then
 		if jump then
@@ -778,10 +866,9 @@ local function Emergency(bot, c, Cast)
 		and Cast('item_9ball', 'last_resort_jump', nil, {emergency=true}) then return true end
 	end
 	if K.Form(bot) == 'shadow' and threatened and not threatened:IsMagicImmune() then
-		local learnedQ = Ability(bot, Q)
-		if learnedQ and learnedQ:GetLevel() > 0 and learnedQ:IsCooldownReady()
-		and bot:GetMana() >= learnedQ:GetManaCost() and GetUnitToUnitDistance(bot, threatened) <= 500
-		and Cast(EX, 'rescue_normal', threatened, {emergency=true}) then return true end
+		local normal = NormalAction(bot, c, threatened, true)
+		if normal ~= nil and Cast(EX, 'rescue_normal', threatened,
+			{emergency=true, returnFollowup=true, followup=normal}) then return true end
 	end
 	return false
 end
@@ -855,23 +942,40 @@ function K.Consider(bot)
 	end
 	local function TryStone()
 		local target, w = c.target, Ready(bot, W)
-		if c.combat and target ~= nil and not target:IsMagicImmune() and w ~= nil
+		if (c.combat or c.laning) and target ~= nil and not target:IsMagicImmune() and w ~= nil
 		and GetUnitToUnitDistance(bot, target) <= w:GetCastRange() then
 			local kill = StoneKills(w, target)
-			return Cast(W, kill and 'kill' or 'chase', target,
+			return Cast(W, kill and 'kill' or c.laning and 'lane_harass' or 'chase', target,
 				{kind='entity', emergency=c.retreat and (kill or RescueThreat(bot, c, target))})
 		end
 		return false
 	end
+	local function TryFollowup(emergencyOnly)
+		local followup = bot.THD_KasenFollowup
+		if followup == nil or (emergencyOnly and not followup.emergency) then return false end
+		if now > followup.expires then bot.THD_KasenFollowup = nil; return false end
+		local enemy = followup.targetID ~= nil and FindTarget(c, followup.targetID) or nil
+		if followup.targetID ~= nil and enemy == nil then bot.THD_KasenFollowup = nil; return false end
+		-- 接续复核期间保留推线来源，提交后立即清理，不给其他模式留下清兵许可。
+		local selected = Cast(followup.name, followup.reason or (followup.name == Q and 'combat_control' or 'chase'), enemy,
+			{kind=followup.kind or (followup.name == Q and 'point' or 'entity'), location=followup.location,
+				farm=followup.farm, emergency=followup.emergency, formReturn=followup.formReturn, pushMode=followup.pushMode})
+		bot.THD_KasenFollowup = nil
+		return selected
+	end
 	if urgentDue then
 		bot.THD_KasenNextUrgent = now + 0.10
 		stats.urgent = stats.urgent + 1
+		-- 紧急切回确认后，在同一快速路径接控制，不等普通决策/动作后的退避窗口。
+		if state == nil and TryFollowup(true) then return true end
 		-- 已有紧急候选保留原plannedAt，不靠反复替换延长0.5秒接管期限。
 		if (state == nil or not state.emergency) and Emergency(bot, c, Cast) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:671") end; return true end
 	end
 	if state ~= nil then return true end
 	if chainDue or normalDue then c.combat = J.IsGoingOnSomeone(bot) or J.IsInTeamFight(bot, 1200) or c.pressure end
-	if bot.THD_KasenControlWait ~= nil and c.combat == false then ForgetControlWait(bot, 'combat_ended') end
+	if bot.THD_KasenControlWait ~= nil and c.combat == false and not c.laning then ForgetControlWait(bot, 'combat_ended') end
+	-- 已确认的接续先完成；其余主动开战/对线增益排在普通Q/R、形态准备和物品之前。
+	if normalDue and bot.THD_KasenFollowup == nil and TryGaze(bot, c, Cast, false) then return true end
 	if chainDue and bot.THD_KasenControlWait ~= nil then
 		-- 只复核这一条已知尾段意图；普通0.20秒、紧急0.10秒扫描频率保持原值。
 		local request = bot.THD_KasenControlWait.request
@@ -889,16 +993,14 @@ function K.Consider(bot)
 		stats.urgent, stats.normal, stats.startedAt, stats.nextLog = 0, 0, now, now+15
 	end
 	local target = c.target
-	local followup = bot.THD_KasenFollowup
-	if followup ~= nil then
-		bot.THD_KasenFollowup = nil
-		local enemy = FindTarget(c, followup.targetID)
-		if now <= followup.expires and not c.retreat and SafeAt(bot, bot:GetLocation()) and enemy ~= nil
-		and Cast(followup.name, followup.name == Q and 'group_control' or 'chase', enemy,
-			{kind=followup.name == Q and 'point' or 'entity'}) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:689") end; return true end
+	if TryFollowup(false) then return true end
+	if form == 'shadow' then
+		local request = NormalReturn(bot, c)
+		if request ~= nil and Submit(request) then return true end
 	end
 	-- Q/R的实际收益优先；没有可执行控制才评估影态，普通三技能消耗排在变身之后。
-	if c.combat and target and not target:IsMagicImmune() then
+	-- 对线直接寻找可见英雄消耗，不等被打或先进入原生攻击模式。
+	if (c.combat or c.laning) and target and not target:IsMagicImmune() then
 		local control, qReason, rReason = EvaluateNormalControl(bot, c, target, true)
 		if control ~= nil then
 			if form == 'normal' then FormOpportunity(bot,c,target,'normal_control_available',qReason,rReason) end
@@ -906,9 +1008,9 @@ function K.Consider(bot)
 		end
 		if bot.THD_KasenControlWait ~= nil then
 			if TryStone() then return true end
-			return false -- 不占模式、不清普攻，也不用变身/E/普通吸伤填满接控等待。
+			-- 只延后对应控制，其他可用技能继续参与普通决策。
 		end
-		if form == 'normal' and control == nil then
+		if form == 'normal' and control == nil and bot.THD_KasenControlWait == nil then
 			local changed, rejected = Cast(EX, 'shadow_commit', target)
 			FormOpportunity(bot,c,target,changed and 'shadow_candidate' or (rejected or 'shadow_rejected'),qReason,rReason)
 			if changed then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:701") end; return true end
@@ -916,8 +1018,6 @@ function K.Consider(bot)
 	end
 	local commit = c.combat and not c.retreat and c.localEnemies >= 2 and c.localEnemies <= c.localAllies
 	if commit and DefensiveItems(bot, Cast, false) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:705") end; return true end
-	if c.localEnemies >= 2 and c.combat and not bot:HasModifier('modifier_thdots_kasen04ex_WBC')
-	and Cast(GAZE, 'stone_gaze', nil) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:707") end; return true end
 	local q, w = Ready(bot, Q), Ready(bot, W)
 	local jump = Ready(bot, 'item_nb9ball') or Ready(bot, 'item_wanmeitiaoyuezhuangzhi')
 	if jump and not bot:IsRooted() and c.combat and not c.retreat and target and not target:IsMagicImmune() and (q or w) then
@@ -932,26 +1032,17 @@ function K.Consider(bot)
 		local wanted = (c.combat or c.retreat) and c.nearest <= 1000 and bot:GetMana() > reserve
 		if wanted ~= bot:HasModifier(HORSE) and Cast(horse:GetName(), 'horse_toggle', nil, {wanted=wanted}) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:720") end; return true end
 	end
-	if form == 'shadow' and Ready(bot, EX) then
-		local learnedE = Ability(bot, E)
-		local quiet = now-(bot.THD_KasenFormSince or now) >= 6 and now-(bot.THD_KasenLastContact or -90) >= 3
-			and learnedE and learnedE:GetLevel() > 0 and #bot:GetNearbyLaneCreeps(1200,true) >= 3
-		if quiet and Cast(EX,'farm_normal',nil) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:726") end; return true end
-	end
-	if c.combat and target and not target:IsMagicImmune() then
+	if (c.combat or c.laning) and target and not target:IsMagicImmune() then
 		local distance = GetUnitToUnitDistance(bot, target)
 		if TryStone() then return true end
-		if bot.THD_KasenControlWait ~= nil then return false end
 		local rx = Ready(bot, RX)
-		if rx and AbsorbValue(bot, c, rx, false) and Cast(RX, 'absorb_counter', nil) then return true end
-		if distance <= 1200 and Cast(E,'combat_wave',target,{kind='point'}) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:739") end; return true end
+		if rx and AbsorbValue(bot, c) and Cast(RX, 'absorb_counter', nil, {absorbUntil=DotaTime()+0.5}) then return true end
+		if distance <= 1200 and Cast(E,c.laning and 'lane_harass' or 'combat_wave',target,{kind='point'}) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:739") end; return true end
 	end
-	if #c.enemies == 0 and not c.retreat and Ready(bot,E) and SafeAt(bot,bot:GetLocation()) then
-		local creeps = bot:GetNearbyLaneCreeps(1200,true)
-		for _, creep in pairs(creeps) do
-			if Valid(bot,creep) and CountLine(bot,creeps,creep:GetLocation(),120,1200) >= 3
-			and Cast(E,'wave_clear',nil,{kind='point',location=creep:GetLocation(),farm=true}) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:745") end; return true end
-		end
+	if Ready(bot, E) then
+		local location = FarmLocation(bot, c)
+		if location ~= nil and Cast(E, 'wave_clear', nil,
+			{kind='point', location=location, farm=true, pushMode=bot:GetActiveMode()}) then return true end
 	end
 	-- 只有普通决策轮允许中立物品兜底，移除外层节流后也不会变为逐帧下单。
 	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:749") end; return false, true

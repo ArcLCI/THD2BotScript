@@ -1,3 +1,7 @@
+local ExecutionConfig = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
+-- 总开关关闭时不定义Lua防守回调，让固定7.38引擎使用原生防守；切换需新Lua会话。
+if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return end
+
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local Utils = require( GetScriptDirectory()..'/THDFuncLib/utils')

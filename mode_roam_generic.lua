@@ -2,6 +2,7 @@ local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/m
 local Utils = require(GetScriptDirectory()..'/THDFuncLib/utils')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+local MystiaCharge = require(GetScriptDirectory()..'/THDFuncLib/heroes/mystia/mystia_charge')
 local Yuyuko = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuyuko/yuyuko_state')
 local Larva = require(GetScriptDirectory()..'/THDFuncLib/heroes/larva/larva_state')
 local Youmu = require(GetScriptDirectory()..'/THDFuncLib/heroes/youmu/youmu_engagement')
@@ -218,9 +219,15 @@ end
 
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Execution=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_execution')
+local Ran=require(GetScriptDirectory()..'/THDFuncLib/heroes/ran/ran_support')
+local Yasaka=require(GetScriptDirectory()..'/THDFuncLib/heroes/yasaka/yasaka')
 local LegacyGetDesire,LegacyOnStart,LegacyOnEnd,LegacyThink=GetDesire,OnStart,OnEnd,Think
 function GetDesire()
 	local protectedBot=RefreshBot()
+	if protectedBot then local desire=Yasaka.LifecycleDesire(protectedBot);if desire>0 then return desire end end
+	-- 八云蓝的短施法/换旗链或梅蒂欣R受控状态保留优先级；受控Think只保护、不发替换订单。
+	if protectedBot and Ran.Protected(protectedBot) then return 1.01 end
+	if MystiaCharge.Active(protectedBot) then return 1.01 end
 	-- 妖梦只为Q确认落地后的安全首击申请短交接，不参与普通游走评分。
 	if protectedBot then local desire=Youmu.FollowDesire(protectedBot);if desire>0 then return desire end end
 	-- 拉尔瓦只为已提交的技能/位移申请1.01，普通候选不参与模式竞争。
@@ -239,6 +246,9 @@ function GetDesire()
 end
 function OnStart()
 	local current=RefreshBot()
+	if current and Yasaka.LifecycleDesire(current)>0 then return end
+	if current and Ran.Protected(current) then return end
+	if MystiaCharge.Active(current) then return end
 	if current and Youmu.FollowDesire(current)>0 then Youmu.FollowModeStarted(current);return end
 	-- 生命周期进入ROAM时不提交旧候选，避免辅助任务的启动动作覆盖Q。
 	if current and Larva.Protected(current) then return end
@@ -247,6 +257,8 @@ function OnStart()
 end
 function OnEnd()
 	local current=RefreshBot()
+	if current and Yasaka.Protected(current) then return end
+	if current and Ran.Protected(current) then return end
 	if current then Youmu.EndFollowMode(current,'follow_mode_preempted') end
 	if current and Larva.Protected(current) then return end
 	if not ExecutionConfig.RoamEnabled() then return LegacyOnEnd() end
@@ -254,6 +266,10 @@ function OnEnd()
 end
 function Think()
 	local protectedBot=RefreshBot()
+	-- 前摇/群疗/退阵流程必须直接返回，不能落入旧ROAM候选发出替换订单。
+	if protectedBot and Yasaka.LifecycleDesire(protectedBot)>0 then Yasaka.Think(protectedBot);return end
+	if protectedBot and Ran.Protected(protectedBot) then Ran.Think(protectedBot);return end
+	if MystiaCharge.Think(protectedBot,Actions,J) then return end
 	-- 首击仍由英雄入口按Ex/R/E优先级只发一次；模式本身不发移动或重复攻击。
 	if protectedBot and Youmu.FollowDesire(protectedBot)>0 then Youmu.FollowModeStarted(protectedBot);return end
 	if protectedBot and Larva.GetDesire(protectedBot)>0 then Larva.Think(protectedBot);return end

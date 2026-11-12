@@ -27,9 +27,21 @@ function Zones.Log(bot, event, extra)
 end
 function Zones.Enabled() return Config.ENABLED == true and Config.SKILL_AVOIDANCE_ENABLED == true end
 local function State(bot)
-	if bot.THD_SkillZones == nil then bot.THD_SkillZones = {seq = 0, nextAt = -90, cursor = 1, entries = {}, tokens = {}} end
+	-- 临时换队后清掉旧敌我来源；不把原队伍看到的圆当作新队伍危险。
+	local team=bot:GetTeam()
+	local advice=bot.THD_ClownAdvice
+	if advice and advice.publisherTeam~=team then
+		-- 只撤销旧几何/出口；原队实例恢复时仍续原序号，不依赖中间队伍一定发布过。
+		advice.untilAt=-90;advice.zones={};advice.signature=nil;advice.damage=nil;advice.hull=nil
+		advice.plan=nil;advice.attack=nil;advice.attempted={}
+	end
+	if bot.THD_SkillZones == nil or bot.THD_SkillZones.team~=team then
+		bot.THD_SkillZones = {team=team,seq = 0, nextAt = -90, cursor = 1, entries = {}, tokens = {}}
+	end
 	return bot.THD_SkillZones
 end
+-- 发布器先观察换队并失效旧来源，再按各自固定队伍决定是否发布；此入口不扫描单位。
+function Zones.ObserveTeam(bot) State(bot) end
 local function Remove(bot, state, id, reason)
 	local entry = state.entries[id]
 	if entry == nil then return end

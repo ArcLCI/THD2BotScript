@@ -1,11 +1,12 @@
 -- J1.3发布候选：只读Bot观测；不下单、不申请模式、不读取Game侧真值。
 local M = { ENABLED = true, DIAGNOSTICS = true }
+local feedbackLoaded,ReflectionFeedback=pcall(require,GetScriptDirectory()..'/THDFuncLib/reflection_feedback')
 local states = setmetatable({}, {__mode='k'})
 local INTERVAL, LEASE, LOG_INTERVAL, HEARTBEAT = 0.25, 0.6, 5, 30
 local function State(bot)
     local s=states[bot]
     if s==nil then
-        s={sequence=0,managed=false,attempts=0,nativeCalls=0,accepted=0,rejected=0,throttled=0}
+        s={sequence=0,publisherTeam=bot:GetTeam(),managed=false,attempts=0,nativeCalls=0,accepted=0,rejected=0,throttled=0}
         states[bot]=s
     end
     return s
@@ -39,6 +40,7 @@ function M.SuppressSanae(bot)
     if not M.ENABLED or bot==nil then return false end
     local s=states[bot]
     if not s or not s.managed then return false end
+    if bot:GetTeam()~=s.publisherTeam then Release(s);return false end
     local ok,result=pcall(function()
         local mode=bot:GetActiveMode();local now=DotaTime()
         return now>=s.publishedAt and now<s.untilAt and (mode==BOT_MODE_RETREAT or mode==BOT_MODE_ATTACK)
@@ -49,12 +51,15 @@ local function Publish(bot,s,now)
     s.stage='identity'
     -- 仅处理当前自身Bot，不能对调用者传入的敌方单位执行IsIllusion。
     if bot~=GetBot() then return Reject(s,'not_current_bot') end
+    local Zones=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones')
+    Zones.ObserveTeam(bot)
+    -- 队伍固定在producer创建时；旧队伍实例不能借当前GetTeam冒充新实例。
+    if bot:GetTeam()~=s.publisherTeam then return Reject(s,'publisher_team_changed') end
     if not bot:IsHero() then return Reject(s,'not_hero') end
     if bot:IsIllusion() then return Reject(s,'self_illusion') end
     if not bot:IsAlive() then return Reject(s,'bot_dead') end
     s.mode=bot:GetActiveMode()
     s.stage='zone_module'
-    local Zones=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones')
     s.legacySanae=Zones.SANAE_LEGACY_AVOIDANCE_ENABLED
     s.stage='bridge_lookup'
     local bridge=_G.__THDSkillPathPublishR1
@@ -88,6 +93,8 @@ local function Publish(bot,s,now)
         end
         fields[#fields+1]=string.format('%.0f %.6f %.6f %.6f %.6f',id,z.center.x,z.center.y,z.radius,z.expiresAt-now)
     end
+    -- 兼容尾字段只标记发布实例队伍；R1入口及1/2回执语义保持。
+    fields[#fields+1]=tostring(s.publisherTeam)
     local payload=table.concat(fields,' ')
     if #payload>8192 then return Reject(s,'payload_size',#payload) end
     s.stage='native_call';s.nativeCalls=s.nativeCalls+1
@@ -100,6 +107,10 @@ local function Publish(bot,s,now)
     return s.managed and 'accepted_managed' or 'accepted_unmanaged',status
 end
 function M.Pump(bot,entry)
+    -- 回执发布不发动作；专属英雄入口也会经过此通用GetDesire观察点。
+    if feedbackLoaded and type(ReflectionFeedback)=='table' and type(ReflectionFeedback.Pump)=='function' then
+        pcall(ReflectionFeedback.Pump,bot)
+    end
     if not M.ENABLED or bot==nil then return end
     local s=State(bot)
     local ok,now=pcall(DotaTime)

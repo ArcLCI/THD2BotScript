@@ -168,7 +168,7 @@ Add('ability_thdots_komachi03', C.COUNTERPRESSURE, 'ability_item_usage_elder_tit
 -- Youmu2 / Seiga / Minoriko
 Add('ability_thdots_youmu2_01', C.MOBILITY, 'ability_item_usage_enchantress.lua', U.CAST, Q.NOT_CONTROL,
 	'严重撤退时向安全方向突进。')
-Add('ability_thdots_seigaEx', C.MOBILITY, 'ability_item_usage_grimstroke.lua', U.CAST, Q.NOT_CONTROL,
+Add('ability_thdots_seigaEx', C.MOBILITY, 'THDFuncLib/heroes/seiga/seiga_portal.lua', U.CAST, Q.NOT_CONTROL,
 	'创建一对虫洞；真正脱离仍依赖 Bot 接近入口，不能按施法瞬间完成位移。')
 Add('ability_thdots_minoriko02', C.SURVIVAL, 'ability_item_usage_huskar.lua', U.CAST, Q.NOT_CONTROL,
 	'放置持续回复生命和法力的番薯车。')

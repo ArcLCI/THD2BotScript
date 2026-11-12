@@ -44,7 +44,7 @@ local invulnerableModifiers = {
 	'modifier_phenx_egg_caster',
 	'modifier_ability_thdots_parseeEx_invin',
 	'modifier_ability_thdots_shion_04_caster',
-	'modifier_ability_thdots_sumirekoEx',
+	'modifier_ability_thdots_sumirekoex',
 	'modifier_ability_thdots_youmu2_04_invin',
 	'modifier_ability_thdots_youmu2_04_caster_dummy',
 }

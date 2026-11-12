@@ -51,6 +51,7 @@ local function Cast(bot, ability, target, location, reason, locationRange)
 	-- 只保护已发单的启动/真实前摇；R增益和火球飞行不持有动作锁。
 	Actions.Protect(bot, ability, math.max(0.15, ability:GetCastPoint() + 0.1))
 	Actions.NoteIssued(bot, 'ability', target, location)
+	Position.OnCast(bot)
 	if Trace.ENABLED then pcall(Trace.FinalSite, bot, ability,
 		'ability_item_usage_lich.lua:Cast', action, target or location, nil, reason) end
 	if ability:GetName() == 'ability_thdots_koakuma04' then
@@ -65,6 +66,7 @@ local function Snapshot(bot, q, w, e, r)
 	c.retreat = J.IsRetreating(bot)
 	c.critical = J.IsSeriouslyRetreating(bot)
 	c.laning = c.mode == BOT_MODE_LANING
+	c.pushing = J.IsPushing(bot)
 	c.preferred = J.GetProperTarget(bot)
 	c.going = J.IsGoingOnSomeone(bot)
 	c.mana = bot:GetMana()
@@ -165,7 +167,9 @@ end
 local function HeroShot(c, ability)
 	if not Ready(ability) then return nil end
 	local best, bestScore = nil, -math.huge
-	for _, unit in ipairs(c.units) do
+	-- 非推线时Q直接消耗英雄，不把小兵作为弹射首跳而顺带清线；W选敌保持原样。
+	local candidates = ability == c.q and not c.pushing and c.heroes or c.units
+	for _, unit in ipairs(candidates) do
 		if InitialTarget(c, ability, unit) and Position.CanCast(c.bot, unit) then
 			local hero = IsEnemyHeroCandidate(unit, c.bot)
 			local score = hero and 100 or 0
@@ -258,6 +262,9 @@ local function Combat(c)
 	local harass = not c.engaged and c.laning and GetHP(c.bot) >= 0.5 and not c.critical
 	if not c.engaged and not harass then return false end
 	local qTarget, wTarget = HeroShot(c, c.q), HeroShot(c, c.w)
+	-- 已有合法施法机会先交给技能入口，不让普通站位候选反复抢占它。
+	Position.NoteSpellOpportunity(c.bot, (qTarget~=nil and c.mana-c.q:GetManaCost()>=c.reserve)
+		or (wTarget~=nil and c.mana-c.w:GetManaCost()>=c.reserve))
 	local reserveW = c.reserve
 	-- 对线逐技能算蓝，统一只留少量W预算，避免高回蓝英雄握着技能不用。
 	if harass then
@@ -349,19 +356,16 @@ end
 local function Farm(c)
 	if c.retreat or c.critical or c.bot:IsSilenced() or not Ready(c.q)
 		or c.mana - c.q:GetManaCost() < c.reserve then return false end
+	-- 清线Q只交给推线模式；打钱模式仅保留中立野怪，不在对线/守塔时主动推兵。
+	if not c.pushing and c.mode ~= BOT_MODE_FARM then return false end
 	for _, enemy in ipairs(c.heroes) do
 		if GetUnitToUnitDistance(c.bot, enemy) < Range(c.q) + 200 then return false end
 	end
-	local mode = c.mode
-	local farm = mode == BOT_MODE_FARM or mode == BOT_MODE_LANING
-		or mode == BOT_MODE_PUSH_TOWER_TOP or mode == BOT_MODE_PUSH_TOWER_MID or mode == BOT_MODE_PUSH_TOWER_BOT
-		or mode == BOT_MODE_DEFEND_TOWER_TOP or mode == BOT_MODE_DEFEND_TOWER_MID or mode == BOT_MODE_DEFEND_TOWER_BOT
-	if not farm then return false end
 	local neutrals = {}
 	for _, unit in ipairs(c.bot:GetNearbyNeutralCreeps(math.min(1599, Range(c.q)))) do neutrals[unit] = true end
 	local best, bestScore = nil, -math.huge
 	for _, unit in ipairs(c.units) do
-		if not unit:IsHero() and InitialTarget(c, c.q, unit) then
+		if not unit:IsHero() and (c.pushing or neutrals[unit]) and InitialTarget(c, c.q, unit) then
 			local count = 1
 			if c.bounce > 0 then
 				for _, other in ipairs(c.units) do
@@ -371,13 +375,13 @@ local function Farm(c)
 				end
 			end
 			local kill = Damage(c, c.q, unit) >= unit:GetHealth() + 10
-			if count >= 3 or (neutrals[unit] and unit:GetMaxHealth() >= 700) or (c.laning and kill) then
+			if count >= 3 or (neutrals[unit] and unit:GetMaxHealth() >= 700) then
 				local score = count * 10 + (kill and 5 or 0) + (neutrals[unit] and unit:GetMaxHealth()/1000 or 0)
 				if score > bestScore then best, bestScore = unit, score end
 			end
 		end
 	end
-	return best ~= nil and Cast(c.bot, c.q, best, nil, 'farm_bounce')
+	return best ~= nil and Cast(c.bot, c.q, best, nil, c.pushing and 'push_q_wave' or 'farm_neutral_q')
 end
 
 function AbilityUsageThink()

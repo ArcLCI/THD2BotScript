@@ -10,6 +10,8 @@ local OpeningTrace=require(GetScriptDirectory()..'/THDFuncLib/modes/rune/opening
 local SkillMovement = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_avoidance')
 local TowerSafety = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/tower_safety')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
+local RoamCoordinator=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_coordinator')
+local GankConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
 local bot = GetBot()
 local botName = bot:GetUnitName();
 if bot == nil or not bot:IsHero() or not bot:IsAlive() or not string.find(botName, "hero") or bot:IsIllusion() then return end
@@ -36,6 +38,9 @@ local RUNE_FINISH_SECONDS = 1.5
 local RUNE_TEAM_OTHER_SCALE = 0.75
 local RUNE_SCOUT_DESIRE_CAP = 0.35
 local RUNE_POLICY_VERSION = 'RUNE-SELECTION-20261020-R1'
+local RUNE_PASSBY_VERSION = 'RUNE-PASSBY-20261108-R2'
+local RUNE_PASSBY_DISTANCE = 600
+local RUNE_PASSBY_DESIRE = 0.65
 local RUNE_PICKUP_DISTANCE = 150
 local RUNE_RECENT_PICKUP_IGNORE_SECONDS = 1.5
 local RUNE_SAFE_ABORT_RADIUS = 900
@@ -86,6 +91,7 @@ local runeModeStartTime = -9999
 local wisdomRuneEnterTime = -9999
 local lastRunePickupTime = -9999
 local lastRunePickupLocation = nil
+local lastConfirmedRunePickup=nil
 local idleRuneTask = nil
 local runeExecutionOutcome=nil
 local function SetRuneOutcome(status,reason)
@@ -103,7 +109,33 @@ local function RuneMove(unit, actionName, location, interval, distance, exact, f
 	end,feedback)
 end
 
-local function IdleRuneSafe(rune)
+local function PassByRuneAllowed(location)
+	-- 路过只借空闲/普通行走的入口；战斗、撤退、回防和已有执行任务均不接管。
+	if bot:IsRooted() or Tasks.HasOtherExecution(bot,'rune') then return false end
+	-- Gank释放/重提之间仍可能有待提交计划；只读现有记录，不在选符时重选或接管使命。
+	local now,roam=DotaTime(),bot.THD_RoamExecution
+	local plan=roam and roam.plan
+	local candidate=Tasks.Candidate(bot,'roam')
+	if (plan and plan.provider=='gank' and now<(plan.validUntil or -90) and now<(plan.deadline or math.huge))
+		or (candidate and candidate.provider=='gank' and now<(candidate.validUntil or -90) and now<(candidate.deadline or math.huge)) then return false end
+	local mission=RoamCoordinator.GetExecutionCandidate(bot)
+	-- 使命沿用Gank原总预算，过期记录不永久阻挡普通顺路拾取。
+	if mission and mission.startTime and now<mission.startTime+
+		(mission.kind=='lane_gank' and GankConfig.MISSION_TIMEOUT or GankConfig.PICKOFF_TOTAL_TIMEOUT) then return false end
+	local mode=bot:GetActiveMode()
+	if mode==BOT_MODE_RUNE then
+		local active=Tasks.Active(bot,'rune')
+		return active~=nil and active.passBy==true
+	end
+	if mode~=BOT_MODE_NONE and mode~=BOT_MODE_LANING and mode~=BOT_MODE_FARM and mode~=BOT_MODE_ROAM then return false end
+	local action=bot:GetCurrentActionType()
+	if action~=BOT_ACTION_TYPE_IDLE and action~=BOT_ACTION_TYPE_MOVE_TO then return false end
+	-- 原生移动不暴露终点；用近距离和前方夹角约束顺路，不另建寻路/恢复状态。
+	return location==nil or action==BOT_ACTION_TYPE_IDLE
+		or GetUnitToLocationDistance(bot,location)<=RUNE_PICKUP_DISTANCE or bot:IsFacingLocation(location,60)
+end
+
+local function IdleRuneSafe(rune,passBy)
 	if J.CanNotUseAction(bot) or J.GetHP(bot) < 0.55
 	or bot:WasRecentlyDamagedByAnyHero(2.0) or bot:WasRecentlyDamagedByTower(2.0)
 	or J.IsRoshanCommitmentActive(bot) then return false, 'protected_or_danger' end
@@ -116,7 +148,10 @@ local function IdleRuneSafe(rune)
 	if location == nil or GetRuneStatus(rune) ~= RUNE_STATUS_AVAILABLE then return false, 'not_available' end
 	local current = bot:GetLocation()
 	local distance = Geometry.Distance(current, location)
-	if distance > 900 then return false, 'outside_local_range' end
+	if distance > (passBy and RUNE_PASSBY_DISTANCE or 900) then return false, 'outside_local_range' end
+	if passBy and not PassByRuneAllowed(location) then return false,'pass_by_busy' end
+	if passBy and (not IsLocationVisible(location) or bot:WasRecentlyDamagedByCreep(2.0)) then return false,'pass_by_not_clear' end
+	if passBy and #bot:GetNearbyHeroes(1200,true,BOT_MODE_NONE)>0 then return false,'pass_by_visible_enemy' end
 	local observation = TowerSafety.Observe(bot, 'rune')
 	if observation.available ~= true then return false, 'tower_snapshot_stale' end
 	if not Geometry.ValidateMovementSegment(current, location, observation.towers, 96) then
@@ -137,7 +172,7 @@ local function ValidateIdleRuneTask()
 		or (now - idleRuneTask.progressAt >= 3.0 and 'no_progress' or nil)
 	if reason == nil and now >= idleRuneTask.nextSafetyAt then
 		idleRuneTask.nextSafetyAt = now + 0.5
-		local safe, safetyReason = IdleRuneSafe(idleRuneTask.rune)
+		local safe, safetyReason = IdleRuneSafe(idleRuneTask.rune,idleRuneTask.passBy)
 		if not safe then reason = safetyReason end
 	end
 	if reason == nil then return true end
@@ -181,6 +216,18 @@ local function IsRecentlyPickedRuneLocation(vLoc)
 		and DotaTime() - lastRunePickupTime <= RUNE_RECENT_PICKUP_IGNORE_SECONDS
 		and J.GetDistance(vLoc, lastRunePickupLocation) <= RUNE_PICKUP_DISTANCE
 end
+local function NoteConfirmedRunePickup(task,receipt)
+	-- 仅本人激活回执建立成功记忆；命令返回和符点消失都不能代替成功。
+	if not task or not receipt or not task.location or (task.kind~='rune' and task.kind~='opening') then return end
+	lastConfirmedRunePickup={key=task.key,location=Vector(task.location.x,task.location.y,task.location.z),
+		at=DotaTime(),sequence=receipt.sequence}
+end
+local function IsRecentlyConfirmedRune(task)
+	local recent=lastConfirmedRunePickup
+	local age=recent and DotaTime()-recent.at
+	return recent~=nil and task.key==recent.key and age>=0 and age<=RUNE_RECENT_PICKUP_IGNORE_SECONDS
+		and J.GetDistance(task.location,recent.location)<=RUNE_PICKUP_DISTANCE
+end
 
 local function ClearActiveRuneTarget()
 	idleRuneTask = nil
@@ -195,8 +242,8 @@ local function GetActiveRuneDesire()
 	local active=Tasks.Active(bot,'rune')
 	if not active then activeRuneReason='no_active_task';return BOT_MODE_DESIRE_NONE end
 	if idleRuneTask~=nil then
-		if ValidateIdleRuneTask() then return 0.28*(active.teamScale or 1) end
-		ClearActiveRuneTarget();activeRuneReason='idle_rune_invalid';return 0
+		if not ValidateIdleRuneTask() then ClearActiveRuneTarget();activeRuneReason='idle_rune_invalid';return 0 end
+		if not idleRuneTask.passBy then return 0.28*(active.teamScale or 1) end
 	end
 	-- 在途只重算同一目标的当前价值，不重新选符，也不因进入模式改用另一套高分。
 	if active.kind=='wisdom' then
@@ -231,6 +278,7 @@ local function GetActiveRuneDesire()
 		activeRuneReason='rune_spawn_wait_timeout';return 0
 	end
 	local score,phase=X.GetRuneValue(ClosestRune,ClosestDistance,nRuneStatus,GetRuneType(ClosestRune),active.teamScale or 1)
+	if active.passBy then score=math.max(score,RUNE_PASSBY_DESIRE*(active.teamScale or 1)) end
 	if nRuneStatus==RUNE_STATUS_MISSING and active.waitUntil and DotaTime()<active.waitUntil
 	and DotaTime()>=active.waitUntil-1.5 then
 		-- 跨过刷新时刻只保留原预算内的短观察宽限，不重新开启空点等待。
@@ -274,12 +322,13 @@ local function ComputeDesire()
 	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind,'mode_rune_generic.lua:ComputeDesire:wrDesire','ConsiderWisdomRune') end
 	if wrCandidate then best=wrCandidate end
 	if X.IsSuitableToPickRune() then
+		local tryPassBy=PassByRuneAllowed()
 		local idleState=nil
 		if bot:GetCurrentActionType()==BOT_ACTION_TYPE_IDLE then
 			idleState=bot:GetLevel()>15 and bot:GetActiveModeDesire()<=0 and 'local' or 'owned'
 		end
 		for _,rune in ipairs(nRuneList) do
-			local candidate=X.GetRuneCandidate(rune,context,idleState)
+			local candidate=X.GetRuneCandidate(rune,context,idleState,tryPassBy)
 			if candidate and (not best or candidate.score>best.score
 				or (candidate.score==best.score and candidate.distance<best.distance)) then best=candidate end
 		end
@@ -403,6 +452,15 @@ local function ValidateRuneCandidate(task,fresh)
 	elseif task.kind=='rune' then
 		local known=false;for _,rune in ipairs(nRuneList) do if rune==task.key then known=true;break end end
 		if not known or not task.location or task.snapshot.rune~=task.key then return false,'invalid_rune_target' end
+		if task.passBy and not task.pickupIssuedAt then
+			-- 缓存候选到提交/执行都重查；已发单后仍完整保留原拾取确认窗口。
+			local idle=task.snapshot.idle
+			if not idle or not idle.passBy or DotaTime()>=idle.expiresAt then return false,'pass_by_expired' end
+			local safe,reason=IdleRuneSafe(task.key,true)
+			if not safe then return false,reason end
+		end
+		-- 统一约束新候选、缓存候选和未发单活动任务；AVAILABLE缓存也不能重领刚成功的同点。
+		if not task.pickupIssuedAt and IsRecentlyConfirmedRune(task) then return false,'rune_recently_confirmed' end
 		if fresh and task.snapshot.status~=GetRuneStatus(task.key) then return false,'rune_changed_before_commit' end
 		if not task.pickupIssuedAt and task.phase=='pickup_ready' then
 			if DotaTime()>=(task.finishUntil or math.huge) then return false,'rune_finish_timeout' end
@@ -479,6 +537,7 @@ local function LogRune(event,task,reason,score)
 			RUNE_POLICY_VERSION,tostring(task.phase),tostring(task.baseScore),tostring(task.teamScale),
 			tostring(task.finishUntil),tostring(task.scoutUntil),tostring(task.waitUntil))
 		..' session_entry='..tostring(task.runeSessionEntry)
+		..' pass_by='..tostring(task.passBy)..' pass_by_revision='..RUNE_PASSBY_VERSION
 		..(task.kind=='opening' and string.format(' opening_revision=%s group=%s role=%s picker=%s staged=%s enemies=%s recent=%s lower_count=%s ambush=%s wasteland_lower=%s deadline=%s',
 			OpeningRune.VERSION,tostring(task.openingGroup),tostring(task.openingRole),tostring(task.openingPicker),
 			tostring(task.openingStaged),tostring(task.openingEnemies),tostring(task.openingRecent),
@@ -519,6 +578,7 @@ local function PickupOutcome(task)
 		and (task.pickupRuneType==nil or task.pickupRuneType<0 or receipt.runeType==task.pickupRuneType)
 		and task.location and J.GetDistance(receipt.location,task.location)<=350 then
 		claimedRuneReceiptSequence=receipt.sequence
+		NoteConfirmedRunePickup(task,receipt)
 		return {status='COMPLETE',reason='rune_self_activation_confirmed'}
 	end
 	-- 指令不等于拾取成功：只确认命令之后符已消失，不把消失归因为本Bot取得。
@@ -597,6 +657,7 @@ local function PollLateRuneReceipts()
 			and J.GetDistance(receipt.location,task.location)<=350
 		if confirmed then
 			claimedRuneReceiptSequence=receipt.sequence
+			NoteConfirmedRunePickup(task,receipt)
 			task.openingLateTerminalApplied=OpeningRune.ConfirmLatePickup(bot,task)
 			LogRune('completed',task,'rune_self_activation_confirmed_late',0)
 			runeRejected[RuneIdentity(task)]=nil;table.remove(lateRuneReceipts,index)
@@ -633,10 +694,40 @@ local function NotePickup(task,event)
 			tostring(issued and issued.sequence),tostring(issued and DotaTime()-issued.at),tostring(bot:GetActiveMode()),
 			tostring(action==BOT_ACTION_TYPE_MOVE_TO),tostring(task.pickupTouchAttempted),position.z,tostring(spawn and spawn.z),
 			tostring(receipt and DotaTime()-receipt.time))
-		-- 固定7.38的0/1号API共用PowerupRune_1句柄；这只是静态路径说明，不代表已取得该实体。
-		..string.format(' caller_pid=%s caller_actor=%s caller_matches_bot=%s native_entity_route=%s api_return=void',
+		-- 协议标记只说明本次调用可供适配，真实解析结果以原生日志为准。
+		..string.format(' caller_pid=%s caller_actor=%s caller_matches_bot=%s native_entity_route=%s opening_entity_protocol=%s river_entity_protocol=%s recent_success_at=%s recent_success_sequence=%s api_return=void',
 			tostring(GetBot():GetPlayerID()),tostring(GetBot()):gsub('%s','_'),tostring(GetBot()==bot),
-			(task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2) and 'powerup_1_738' or 'bounty_slot_738'))
+			(task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2) and 'powerup_1_738' or 'bounty_slot_738',
+			(task.kind=='opening' and (task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2)) and 'RRP2' or 'none',
+			(task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2) and 'RRP2' or 'none',
+			tostring(lastConfirmedRunePickup and lastConfirmedRunePickup.at),tostring(lastConfirmedRunePickup and lastConfirmedRunePickup.sequence)))
+end
+local riverPickupCall
+-- 仅供固定7.38的实体解析适配读取当前调用；不领任务、不下单、不刷新任何确认时间。
+function THD_OpeningRiverEntityRequest(request)
+	local task=riverPickupCall
+	local key=tonumber(type(request)=='string' and string.match(request,'^RRP2 ([01])$') or nil)
+	if not task or task~=Tasks.Active(bot,'rune') or task.key~=key or not task.runeSession
+	or (task.kind~='opening' and task.kind~='rune') then return 'RRP2 pass outside_rune_call' end
+	local now=DotaTime()
+	if GetBot()~=bot or not bot:IsAlive() or bot:GetActiveMode()~=BOT_MODE_RUNE then return 'RRP2 deny owner_changed' end
+	if Actions.Protected(bot,nil,true) then return 'RRP2 deny protected_cast' end
+	if task.kind=='opening' then
+		if task.phase~='take' or task.openingRole~='picker' or task.openingPicker~=bot:GetPlayerID()
+		or not task.openingPlanID then return 'RRP2 deny opening_assignment_changed' end
+		if now<0 or now>=(task.deadline or OpeningRune.DEADLINE) then return 'RRP2 deny opening_expired' end
+	elseif task.deadline and now>=task.deadline then return 'RRP2 deny task_expired' end
+	if task.pickupIssuedAt then
+		if now<task.pickupIssuedAt or now>=(task.pickupDeadline or -90) then return 'RRP2 deny pickup_expired' end
+	elseif task.kind=='opening' then
+		if now>OpeningRune.PICKUP_END or now>=(task.finishUntil or -90) then return 'RRP2 deny finish_expired' end
+	elseif task.finishUntil and now>=task.finishUntil then return 'RRP2 deny finish_expired' end
+	-- 普通approach阶段可直接进入原有拾取入口，不能给它套用首轮12秒或必有finishUntil的门槛。
+	local point=task.kind=='opening' and task.openingRuneLocation or GetRuneSpawnLocation(key)
+	if not point or not task.location or Geometry.Distance(point,task.location)>1
+	or GetRuneStatus(key)~=RUNE_STATUS_AVAILABLE or not IsLocationVisible(point) then return 'RRP2 deny rune_unavailable' end
+	return string.format('RRP2 allow %s %d %.0f %.0f %d %.6f %.6f %.6f %.6f',
+		task.kind,key,task.runeSession,task.kind=='opening' and task.openingPlanID or 0,bot:GetPlayerID(),now,point.x,point.y,point.z)
 end
 local function IssuePickup(task,retry)
 	local rejected=runeRejected[RuneIdentity(task)]
@@ -661,7 +752,13 @@ local function IssuePickup(task,retry)
 		task.pickupRuneType=GetRuneType(task.key)
 	end
 	Actions.Forget(bot)
-	bot:Action_PickUpRune(task.key)
+	if (task.kind=='opening' or task.kind=='rune') and (task.key==RUNE_POWERUP_1 or task.key==RUNE_POWERUP_2) then
+		-- 同步调用结束即清掉只读引用；原生适配不能在下一帧借用旧任务继续取符。
+		riverPickupCall=task
+		local ok,detail=pcall(function() bot:Action_PickUpRune(task.key) end)
+		riverPickupCall=nil
+		if not ok then error(detail,0) end
+	else bot:Action_PickUpRune(task.key) end
 	-- 命令返回后才建立确认状态，避免下单失败却进入虚假的等待窗口。
 	if not retry then
 		task.pickupIssuedAt=DotaTime();task.pickupDeadline=DotaTime()+1.5;task.pickupHealth=bot:GetHealth()
@@ -822,7 +919,8 @@ function OnEnd()
 	if pickup and pickup.status~='WAITING' then
 		FinishRune(task,pickup)
 	else
-		local suspend=task and not task.pickupIssuedAt and task.kind=='rune' and bot:IsAlive()
+		-- 顺路任务切出即结束；普通符仍沿用原有恢复规则。
+		local suspend=task and not task.passBy and not task.pickupIssuedAt and task.kind=='rune' and bot:IsAlive()
 			and ObservedRuneStatus(task)==RUNE_STATUS_AVAILABLE and not J.Retreat.ShouldYield(bot,J.Retreat.HIGH)
 		-- 等待拾取时被切出也完整收尾，旧拾取与迟到回执不再脱离任务清理。
 		FinishRune(task,{status='INVALID',reason=(suspend or not task) and 'mode_end' or 'mode_end_unavailable'},suspend)
@@ -927,8 +1025,8 @@ local function ExecuteRuneTask(task)
 	nRuneStatus = GetRuneStatus(ClosestRune)
 
 	if idleRuneTask ~= nil then
-		-- 低欲望接管只执行已验证的精确符点，不沿用普通分支的随机偏移或攻击转移。
-		if not IdleRuneSafe(ClosestRune) then SetRuneOutcome('INVALID','idle_rune_unsafe');ClearActiveRuneTarget(); return end
+		-- 局部拾取只执行已验证的精确符点，不沿用普通分支的随机偏移或攻击转移。
+		if not IdleRuneSafe(ClosestRune,idleRuneTask.passBy) then SetRuneOutcome('INVALID','idle_rune_unsafe');ClearActiveRuneTarget(); return end
 		if ClosestDistance <= RUNE_PICKUP_DISTANCE then
 			IssuePickup(task,false)
 		else
@@ -1364,7 +1462,7 @@ function X.PrepareRuneCandidate(candidate)
 	return candidate.score>0 and candidate or nil
 end
 
-function X.GetRuneCandidate(rune,context,idleState)
+function X.GetRuneCandidate(rune,context,idleState,tryPassBy)
 	local location=GetRuneSpawnLocation(rune)
 	if not location or X.IsRuneAbandoned(rune) then return nil end
 	local distance,status=GetUnitToLocationDistance(bot,location),GetRuneStatus(rune)
@@ -1373,15 +1471,20 @@ function X.GetRuneCandidate(rune,context,idleState)
 	local score,phase=X.GetRuneValue(rune,distance,status,GetRuneType(rune),scale)
 	if score<=0 then return nil end
 	if X.ShouldAbortRune(rune,location,distance,context) or X.IsEnemyPickRune(rune,context) then X.MarkRuneAbandoned(rune);return nil end
+	local passBy=tryPassBy and status==RUNE_STATUS_AVAILABLE and distance<=RUNE_PASSBY_DISTANCE
+		and IdleRuneSafe(rune,true) or false
 	local idle=nil
-	if idleState=='local' then
-		if not IdleRuneSafe(rune) then return nil end
-		idle={rune=rune,expiresAt=DotaTime()+6,progressAt=DotaTime(),bestDistance=distance,nextSafetyAt=DotaTime()+0.5}
-		score,phase=0.28*scale,'idle'
+	if passBy or idleState=='local' then
+		if not passBy and not IdleRuneSafe(rune) then return nil end
+		-- 顺路复用现有六秒局部任务、三秒停滞退出和精确取符动作；不加第二套任务。
+		idle={rune=rune,expiresAt=DotaTime()+6,progressAt=DotaTime(),bestDistance=distance,nextSafetyAt=DotaTime()+0.5,passBy=passBy}
+		if passBy then score=math.max(score,RUNE_PASSBY_DESIRE*scale)
+		else score,phase=0.28*scale,'idle' end
 	elseif idleState=='owned' and phase~='pickup_ready' then return nil end
 	local candidate=RuneTask({rune=rune,distance=distance,status=status,wisdom={0,nil,false},idle=idle,wisdomEnter=-9999,minute=0})
 	candidate.phase,candidate.baseScore,candidate.teamScale=phase,score,scale
-	candidate.distance=distance;candidate.reason='rune_'..phase
+	candidate.passBy=passBy
+	candidate.distance=distance;candidate.reason=passBy and 'rune_pass_by' or ('rune_'..phase)
 	if phase=='pickup_ready' then candidate.finishUntil=DotaTime()+RUNE_FINISH_SECONDS end
 	if status==RUNE_STATUS_UNKNOWN then candidate.scoutUntil=DotaTime()+RUNE_ACTIVE_STICKY_SECONDS end
 	if status==RUNE_STATUS_MISSING then

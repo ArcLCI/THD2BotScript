@@ -1,13 +1,17 @@
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
+local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Tasks=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_config')
 local Coordinator = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_coordinator')
 local Initiation = require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_initiation')
+local EirinSupport = require(GetScriptDirectory()..'/THDFuncLib/heroes/eirin/eirin_support')
 local Consumables = require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
 local YumemiFlight = require(GetScriptDirectory()..'/THDFuncLib/heroes/yumemi/yumemi_gank_flight')
+local Defend=require(GetScriptDirectory()..'/THDFuncLib/modes/defend/aba_defend')
+local SeigaPortal = require(GetScriptDirectory()..'/THDFuncLib/heroes/seiga/seiga_portal')
 
 local Gank = {}
 local TryUseTP = nil
@@ -57,16 +61,19 @@ function Gank.GetDesire(bot)
 	if ExecutionConfig.RoamEnabled() then
 		-- 新路径的评分不执行飞行/传送助手；已提交动作由 Think 收集终态。
 		if mission and DotaTime()-(mission.startTime or DotaTime())<(mission.kind=='lane_gank' and Config.MISSION_TIMEOUT or Config.PICKOFF_TOTAL_TIMEOUT)
-		and (HasIssuedYumemiFlight(bot,mission) or HasIssuedTP(bot,mission) or HasIssuedTwinGate(bot,mission)) then return 0.95 end
+		and (HasIssuedYumemiFlight(bot,mission) or HasIssuedTP(bot,mission) or HasIssuedTwinGate(bot,mission)
+			or SeigaPortal.Deadline(bot,'gank')) then return 0.95 end
 		return Coordinator.GetDesire(bot)
 	end
 	-- GetDesire 先于 Think 执行；这里只观察已发出的长引导，避免任务先释放而丢失终态。
 	if HasIssuedYumemiFlight(bot, mission) and TryUseYumemiFlight(bot, mission) then
 		return BOT_MODE_DESIRE_ABSOLUTE * 0.95
 	end
-	if HasIssuedTP(bot, mission) and TryUseTP(bot, mission) then
+	-- 评分只保留已提交旅行的优先级；主动取消只能在Think中执行。
+	if HasIssuedTP(bot, mission) then
 		return BOT_MODE_DESIRE_ABSOLUTE * 0.95
 	end
+	if mission and SeigaPortal.Deadline(bot,'gank') then return BOT_MODE_DESIRE_ABSOLUTE * 0.95 end
 	if HasIssuedTwinGate(bot, mission) and TryUseTwinGate(bot, mission) then
 		return BOT_MODE_DESIRE_ABSOLUTE * 0.95
 	end
@@ -80,6 +87,7 @@ end
 
 function Gank.Abort(bot, reason, context)
 	if not IsCurrentBot(bot) then return false end
+	SeigaPortal.Release(bot, 'gank', false, reason or 'mission_abort')
 	local mission = Coordinator.GetMission(bot)
 	ReleaseConsumable(bot, mission, SMOKE_REQUESTER, reason or 'mission_abort')
 	ReleaseConsumable(bot, mission, DUST_REQUESTER, reason or 'mission_abort')
@@ -88,6 +96,7 @@ end
 
 function Gank.OnEnd(bot, reason)
 	if not IsCurrentBot(bot) then return end
+	SeigaPortal.Release(bot, 'gank', false, reason or 'mode_end')
 	local mission = Coordinator.GetMission(bot)
 	ReleaseConsumable(bot, mission, SMOKE_REQUESTER, reason or 'mode_end')
 	ReleaseConsumable(bot, mission, DUST_REQUESTER, reason or 'mode_end')
@@ -139,50 +148,18 @@ TryUseTP = function(bot, mission)
 	local teleporting = Safe(false, function() return bot:HasModifier('modifier_teleporting') end)
 
 	if plan.tpIssued then
-		local landingDistance = GetLandingDistance(bot, plan.tpLocation)
-		if landingDistance <= Config.TP_LANDING_OBSERVED_RADIUS then
-			local endState = plan.tpChannelObserved == true and 'landed_observed' or 'landed_unobserved'
-			plan.useTP = false
-			plan.tpEndedTime = DotaTime()
-			plan.tpLanded = true
-			plan.tpEndedLogged = true
-			Coordinator.DebugAction(bot, string.format('tp_end mission=%s target=%s state=%s landing_distance=%.0f channel_time=%.1f',
-				tostring(mission.missionID or 'unknown'), tostring(mission.targetPlayerID), endState,
-				landingDistance, DotaTime() - (plan.tpChannelStartTime or plan.tpIssuedTime or DotaTime())))
-			return false
-		end
-		if teleporting then
-			if plan.tpChannelObserved ~= true then
-				plan.tpChannelObserved = true
-				plan.tpChannelStartTime = DotaTime()
-				Coordinator.DebugAction(bot, string.format('tp_channel_start mission=%s target=%s elapsed=%.1f',
-					tostring(mission.missionID or 'unknown'), tostring(mission.targetPlayerID),
-					DotaTime() - (plan.tpIssuedTime or DotaTime())))
-			end
-			return true
-		end
-		if plan.tpChannelObserved == true and plan.tpEndedLogged ~= true then
-			plan.tpEndedLogged = true
-			plan.useTP = false
-			plan.tpEndedTime = DotaTime()
-			plan.tpLanded = false
-			Coordinator.DebugAction(bot, string.format('tp_end mission=%s target=%s state=interrupted landing_distance=%.0f channel_time=%.1f',
-				tostring(mission.missionID or 'unknown'), tostring(mission.targetPlayerID),
-				landingDistance, DotaTime() - (plan.tpChannelStartTime or plan.tpIssuedTime or DotaTime())))
-			return false
-		end
-		local elapsed = DotaTime() - (plan.tpIssuedTime or DotaTime())
-		if elapsed < Config.TP_CAST_START_GRACE then return true end
-		local itemStillReady = plan.tpItem ~= nil
-			and Safe(false, function() return J.CanCastAbility(plan.tpItem) end)
-		if itemStillReady then
-			LogTPFallback(bot, mission, plan, 'cast_not_started')
-			return false
-		end
-		local expectedChannelTime = plan.channelTime or Config.TP_CHANNEL_TIME_ESTIMATE
-		if elapsed < expectedChannelTime + Config.TP_CAST_START_GRACE then return true end
-		LogTPFallback(bot, mission, plan, 'channel_not_observed')
-		return false
+		local held=Teleport.Pump(bot)
+		local state=plan.tpState
+		if not state then LogTPFallback(bot,mission,plan,'lifecycle_missing');return held end
+		plan.tpChannelObserved=state.observed==true
+		plan.tpChannelStartTime=state.channelAt
+		plan.tpLocation=state.plan.landing
+		if not state.endedAt then return true end
+		plan.useTP=false;plan.tpEndedTime=state.endedAt;plan.tpLanded=state.status=='landed';plan.tpEndedLogged=true
+		Coordinator.DebugAction(bot,string.format('tp_end mission=%s target=%s state=%s reason=%s landing_distance=%.0f',
+			tostring(mission.missionID or 'unknown'),tostring(mission.targetPlayerID),state.status,
+			tostring(state.reason),GetLandingDistance(bot,plan.tpLocation)))
+		return held
 	end
 	if mission.phase ~= 'approach' then return false end
 	if teleporting then return true end
@@ -229,8 +206,19 @@ TryUseTP = function(bot, mission)
 		return false
 	end
 
-	bot:Action_UseAbilityOnLocation(tpScroll, plan.tpLocation); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(bot, tpScroll, "THDFuncLib/modes/roam/roam_gank.lua:anonymous:231", "Action_UseAbilityOnLocation", plan.tpLocation, nil, nil) end) end
-	Actions.NoteIssued(bot,'ability')
+	-- 两种Gank任务都在发单前重选；不能沿用规划时已移动/受击的小兵或旧建筑落点。
+	local laneGank=mission.kind==nil or mission.kind=='lane_gank'
+	local approachStart=laneGank and mission.startTime or (mission.phaseStartTime or mission.startTime)
+	local approachBudget=laneGank and Config.APPROACH_TIMEOUT or Config.PICKOFF_APPROACH_TIMEOUT
+	local selection,reason=Teleport.Plan(bot,tpScroll,targetLocation,{purpose='gank',owner='gank',target=mission.target,
+		mission=mission,engageDeadline=(approachStart or DotaTime())+approachBudget,
+		targetPlayerID=mission.targetPlayerID,fresh=true,maxLandingDistance=Config.TP_MAX_LANDING_DISTANCE,
+		minDistance=Config.TP_MIN_WALK_DISTANCE-1000,minTimeSaving=Config.TP_MIN_TIME_SAVING})
+	if not selection then LogTPFallback(bot,mission,plan,reason);return false end
+	local state,issueReason=Teleport.Issue(bot,tpScroll,selection)
+	if not state then LogTPFallback(bot,mission,plan,issueReason);return false end
+	plan.tpState=state;plan.tpLocation=selection.landing
+	plan.landingDistance=selection.landingDistance;plan.channelTime=selection.channelTime
 	plan.tpIssued = true
 	plan.tpIssuedTime = DotaTime()
 	plan.tpChannelObserved = false
@@ -238,7 +226,6 @@ TryUseTP = function(bot, mission)
 	plan.tpEndedTime = nil
 	plan.tpLanded = nil
 	plan.tpItem = tpScroll
-	plan.channelTime = plan.channelTime or Safe(Config.TP_CHANNEL_TIME_ESTIMATE, function() return tpScroll:GetChannelTime() end)
 	Coordinator.DebugAction(bot, string.format('tp_start mission=%s target=%s from_distance=%.0f landing=%.0f',
 		tostring(mission.missionID or 'unknown'), tostring(mission.targetPlayerID), currentDistance, landingDistance))
 	return true
@@ -694,6 +681,7 @@ function Gank.Think(bot,tacticalRevision)
 	if not IsCurrentBot(bot) then return end
 	Gank.FlushPendingStop(bot)
 	if not IsEnabled() then
+		SeigaPortal.Release(bot, 'gank', false, 'gank_disabled')
 		Coordinator.Abort(bot, 'disabled')
 		return
 	end
@@ -703,18 +691,23 @@ function Gank.Think(bot,tacticalRevision)
 	if HasIssuedTP(bot, activeMission) and TryUseTP(bot, activeMission) then return end
 	if HasIssuedTwinGate(bot, activeMission) and TryUseTwinGate(bot, activeMission) then return end
 	if Coordinator.RecheckMission(bot) <= BOT_MODE_DESIRE_NONE then
+		SeigaPortal.Release(bot, 'gank', false, 'mission_released')
 		ReleaseConsumable(bot, activeMission, SMOKE_REQUESTER, 'mission_released')
 		ReleaseConsumable(bot, activeMission, DUST_REQUESTER, 'mission_released')
 		Gank.FlushPendingStop(bot)
 		return
 	end
 	local mission = Coordinator.GetMission(bot)
-	if mission == nil then return end
+	if mission == nil then SeigaPortal.Release(bot, 'gank', false, 'mission_missing'); return end
+	local portalApproach = mission.kind == 'lane_gank' and mission.phase == 'approach' and Actions.ValidTarget(mission.target)
+	if SeigaPortal.Advance(bot, 'gank', mission.missionID, portalApproach) then return end
 
 	-- 先让长距离路线观察到引导开始和结束，再保护普通技能前摇/引导动作。
 	if TryUseYumemiFlight(bot, mission) then return end
 	if TryUseTP(bot, mission) then return end
 	if TryUseTwinGate(bot, mission) then return end
+	-- 虫洞只替换接近阶段的本地走路，已提交的TP、飞行和双生门继续走原入口。
+	if portalApproach and SeigaPortal.TryGank(bot, mission, Coordinator.GetRallyLocation(mission)) then return end
 
 	-- 先预热副包烟，再继续向集结点移动；这样最后到达的 owner 不会把激活等待全部压进 conceal。
 	if HandleMissionConsumables(bot, mission) then return end
@@ -724,7 +717,7 @@ function Gank.Think(bot,tacticalRevision)
 		J.ActionMoveToLocation(bot, 'roam_gank_assemble', mission.stagingLocation, 0.25, 180)
 		return
 	end
-	-- ROAM 只负责移动和普攻；前摇、引导和持续施法期间绝不覆盖技能动作。
+	-- 原移动/普攻路径先保护真实施法；永琳合格先手由下方专属入口提交。
 	if IsActionBlocked(bot) then return end
 	if Config.TacticsEnabled() and mission.phase=='engage' then
 		local decision=Coordinator.GetCombatDecision(bot,mission)
@@ -737,6 +730,8 @@ function Gank.Think(bot,tacticalRevision)
 			Coordinator.InvalidateCombatDecision(bot,mission);bot.THD_GankTacticalReplan=true;return
 		end
 		if decision.target~=mission.target then Initiation.SuppressUnissued(bot,mission,'target_changed') end
+		-- 永琳只在有合格W射线时实际先手；共用救援优先序，未发单就继续原战术动作。
+		if EirinSupport.TryGankOpener(bot,mission,decision.target) then return end
 		local initiation=Initiation.GetStatus(bot,mission)
 		if initiation and initiation.hold and not initiation.needMove then
 			bot.THD_GankTacticalWait=math.min(decision.deadline,initiation.deadline or decision.deadline)
@@ -755,6 +750,8 @@ function Gank.Think(bot,tacticalRevision)
 		else Coordinator.InvalidateCombatDecision(bot,mission);bot.THD_GankTacticalReplan=true end
 		return
 	end
+	-- 接近及旧交战分支同样在移动/普攻前尝试；不增加等待或抬高ROAM欲望。
+	if EirinSupport.TryGankOpener(bot,mission) then return end
 	if mission.phase == 'assemble' or mission.phase == 'conceal' then
 		local stagingLocation = mission.stagingLocation or Coordinator.GetRallyLocation(mission)
 		if stagingLocation ~= nil then
@@ -846,6 +843,8 @@ function Gank.AdvanceCommittedTravel(bot)
 	if HasIssuedYumemiFlight(bot,mission) and TryUseYumemiFlight(bot,mission) then return true end
 	if HasIssuedTP(bot,mission) and TryUseTP(bot,mission) then return true end
 	if HasIssuedTwinGate(bot,mission) and TryUseTwinGate(bot,mission) then return true end
+	if mission and mission.kind=='lane_gank' and mission.phase=='approach' and SeigaPortal.Opening(bot,'gank')
+		and SeigaPortal.Advance(bot,'gank',mission.missionID,true) then return true end
 	return false
 end
 
@@ -870,6 +869,13 @@ function Gank.PrepareExecutable(bot)
 	local location=mission.stagingLocation or Coordinator.GetRallyLocation(mission)
 	local target=mission.target
 	local visible=Actions.ValidTarget(target)
+	local committedTravel=HasIssuedYumemiFlight(bot,mission) or HasIssuedTP(bot,mission) or HasIssuedTwinGate(bot,mission)
+		or SeigaPortal.Deadline(bot,'gank')
+	if visible and mission.phase~='engage' and not committedTravel and not Actions.Protected(bot) then
+		-- 只在准备普通远端行程时复核，近端已有响应者就不再追加；不取消已提交的飞行/TP。
+		local allowed,reason=Defend.AllowSupplementalResponse(bot,target)
+		if not allowed then return nil,reason end
+	end
 	if not location and not visible then return nil end
 	local key=mission.missionID or (tostring(mission.leaderID)..':'..tostring(mission.targetPlayerID)..':'..tostring(mission.startTime))
 	return {executionVersion=2,key='gank:'..key,provider='gank',intent=visible and 'attack_unit' or 'move',
@@ -894,7 +900,7 @@ function Gank.ExecutePlan(bot,task)
 	end
 	if bot.THD_GankTacticalReplan then return {status='INVALID',reason='tactical_revision_changed',replan=true,retryAt=DotaTime()} end
 	if bot.THD_GankTacticalWait then return Tasks.ResultAfter(bot,task,before,bot.THD_GankTacticalWait,'initiation_pending') end
-	local waiting
+	local waiting = SeigaPortal.Deadline(bot,'gank')
 	if mission.phase=='assemble' or mission.phase=='conceal' or mission.phase=='ambush' then
 		waiting=math.min(task.deadline,(mission.phaseStartTime or mission.startTime)+
 			(mission.phase=='assemble' and (mission.assembleTimeout or Config.PICKOFF_ASSEMBLE_TIMEOUT)

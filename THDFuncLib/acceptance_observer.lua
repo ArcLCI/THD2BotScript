@@ -1,6 +1,7 @@
 -- 仅采样自身状态；不发单、不扫描敌人，也不把游戏侧信息回传决策。
 local O = { ENABLED = true }
 local CounterplayTrace = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_trace')
+local TPOutcome = require(GetScriptDirectory()..'/THDFuncLib/teleport_observation')
 local Build = require(GetScriptDirectory()..'/THDFuncLib/acceptance_build')
 local Config = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local function Token(value) return tostring(value):gsub('%s','_') end
@@ -13,7 +14,7 @@ local function Sample(bot,source)
 		print(string.format('[BOT][BuildLoaded] schema=2 producer=thd_acceptance_v2 component=bot build_id=%s run_id=%s pid=%d team=%d time=%.3f revision=%s scope=observer_and_manifest',
 			Build.BUILD_ID,Build.RUN_ID,bot:GetPlayerID(),bot:GetTeam(),now,Config.RUN_ID))
 	end
-	if now>=state.at and now-state.at<1 then return end
+	if now>=state.at and now-state.at<5 then return end
 	state.at=now;state.sequence=state.sequence+1
 	local point=bot:GetLocation()
 	local active=bot:GetCurrentActiveAbility()
@@ -30,6 +31,7 @@ end
 function O.Pump(bot,source)
 	-- 独立于状态采样开关/限频，死亡期间也结算既有装备观察。
 	pcall(CounterplayTrace.Poll,bot)
+	pcall(TPOutcome.Pump,bot)
 	if not O.ENABLED then return end
 	-- 诊断失败只关闭观察器，不能阻断技能/物品入口。
 	local ok,err=pcall(Sample,bot,source)

@@ -1,4 +1,4 @@
--- 小恶魔团战共用站位建议：原生只限制危险追击，ROAM只执行有截止时间的短纠偏。
+-- 小恶魔站位R2：常态只约束危险追击，明显越线才提交短退；交接不清队列、不另起控制器。
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Tasks=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local J=require(GetScriptDirectory()..'/THDFuncLib/thd_func')
@@ -6,8 +6,10 @@ local Illusions=require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local Geometry=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local Zones=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones')
 local Towers=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/tower_safety')
+local Defend=require(GetScriptDirectory()..'/THDFuncLib/modes/defend/aba_defend')
 local P={}
-local INTERVAL,TTL,HOLD=0.25,0.55,0.60
+local INTERVAL,TTL,HOLD=0.25,0.55,1.0
+local ENTER_RISK,EXIT_RISK,URGENT_RISK=0.30,0.14,0.75
 local inactive={active=false,needsMove=false,bridgeReady=false,safeForCast=true}
 local function State(bot)
 	bot.THD_KoakumaPosition=bot.THD_KoakumaPosition or {sequence=0,serial=0,nextAt=-90,retryAt=-90}
@@ -22,8 +24,9 @@ local function Hero(bot)
 	return bot~=nil and bot==GetBot() and not bot:IsNull() and bot:IsAlive()
 		and bot:GetUnitName()=='npc_dota_hero_lich' and bot:GetAbilityByName('ability_thdots_koakuma01')~=nil
 end
+function P.IsHero(bot) return Hero(bot) end
 local function Range(bot)
-	local range,ready=0,false
+	local range,ready,castable=0,false,{}
 	local w=bot:GetAbilityByName('ability_thdots_koakuma02')
 	local reserve=0.25*(w and w:GetLevel()>0 and w:GetManaCost() or 0)
 	for _,name in ipairs({'ability_thdots_koakuma01','ability_thdots_koakuma02'}) do
@@ -31,10 +34,12 @@ local function Range(bot)
 		if ability and ability:GetLevel()>0 then
 			range=math.max(range,math.max(0,ability:GetCastRange()))
 			if not bot:IsSilenced() and ability:IsFullyCastable()
-			and bot:GetMana()-ability:GetManaCost()>=reserve then ready=true end
+			and bot:GetMana()-ability:GetManaCost()>=reserve then
+				ready=true;castable[#castable+1]={ability=ability,name=name,range=math.max(0,ability:GetCastRange())}
+			end
 		end
 	end
-	return range,ready
+	return range,ready,castable
 end
 local function Publish(bot,s,active,relocating,point,deadline)
 	local bridge=_G.__THDKoakumaPositionR1
@@ -44,29 +49,52 @@ local function Publish(bot,s,active,relocating,point,deadline)
 	if active and Distance(origin,point)>320 then s.bridgeReady=false;return false end
 	local ttl=relocating and math.min(TTL,math.max(0.01,(deadline or now+TTL)-now)) or TTL
 	s.sequence=s.sequence+1
-	local payload=string.format('1 %.0f %.6f %.3f %d %d %.3f %.3f %.3f %.3f %.3f %.3f',
+	local c=s.snapshot
+	local threats=active and not relocating and c and c.threats or {}
+	local front=c and c.front or origin
+	local back=c and c.back or {x=0,y=0}
+	local payload=string.format('2 %.0f %.6f %.3f %d %d %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.3f %.6f %.6f %d',
 		s.sequence,now,ttl,active and 1 or 0,active and relocating and 1 or 0,
-		origin.x,origin.y,point.x,point.y,48,math.max(0,bot:GetAttackRange()))
+		origin.x,origin.y,point.x,point.y,48,math.max(0,bot:GetAttackRange()),front.x,front.y,back.x,back.y,#threats)
+	for _,threat in ipairs(threats) do
+		payload=payload..string.format(' %.3f %.3f %.3f %.3f',threat.point.x,threat.point.y,threat.radius,threat.weight)
+	end
 	local ok,result=pcall(bridge,payload)
-	s.bridgeReady=ok and result==4
+	s.bridgeReady=ok and result==5
 	s.bridgeUntil=s.bridgeReady and now+ttl or -90
+	if s.bridgeReady then s.publishedActive=active end
 	return s.bridgeReady
 end
 local function Note(bot,event,task,reason)
-	print(string.format('[KoakumaPositionR1] time=%.3f pid=%d event=%s key=%s reason=%s',
+	print(string.format('[KoakumaPositionR1] revision=R2 time=%.3f pid=%d event=%s key=%s reason=%s',
 		DotaTime(),bot:GetPlayerID(),event,task and task.key or 'none',reason or 'none'))
 end
+local function Release(bot,s,reason)
+	local task=s.lease or s.plan
+	if task then
+		Note(bot,'ended',task,reason)
+		s.retryAt=DotaTime()+HOLD
+		s.handoffUntil=DotaTime()+0.35
+	end
+	s.lease,s.plan,s.point=nil,nil,nil
+	if task or s.publishedActive then s.nextAt=-90 end
+	-- 先撤销已提交短退的原生租约；再入预算只属于本provider，不冻结其它ROAM任务。
+	if s.publishedActive then Publish(bot,s,false,false) end
+	if s.advice then s.advice.needsMove=false;s.advice.relocating=false end
+end
 local function Clear(bot,s,reason)
-	if s.lease then Note(bot,'release',s.lease,reason) end
+	Release(bot,s,reason)
 	s.lease,s.plan,s.anchor,s.snapshot,s.point,s.target=nil,nil,nil,nil,nil,nil
+	s.frontUnit=nil;s.frontUntil=nil
+	if reason=='clock_reset' then s.contextUntil=-90;s.spellOpportunityUntil=-90;s.handoffUntil=-90 end
 	s.advice={active=false,needsMove=false,bridgeReady=false,safeForCast=true,reason=reason}
 	if s.publishedActive then Publish(bot,s,false,false) end
 	s.publishedActive=false
 	return s.advice
 end
-local function Snapshot(bot,now)
+local function Snapshot(bot,now,s)
 	local c={at=now,origin=Copy(bot:GetLocation()),enemies={},heroes={},allies={},engaged=false}
-	c.range,c.spellReady=Range(bot)
+	c.range,c.spellReady,c.castable=Range(bot)
 	local friends={}
 	-- 2019接口只给可见单位，半径严格小于1600；幻象仍保留为实际近身威胁。
 	for _,ally in ipairs(bot:GetNearbyHeroes(1599,false,BOT_MODE_NONE)) do
@@ -94,7 +122,11 @@ local function Snapshot(bot,now)
 		end
 	end
 	c.engaged=c.engaged or bot:WasRecentlyDamagedByAnyHero(2)
-	c.active=not c.overflow and #c.heroes>=2 and #c.allies>=1 and c.engaged and c.range>0
+	local supported=#c.heroes>=2 and #c.allies>=1 and c.engaged
+	if supported then s.contextUntil=now+1 end
+	-- 前排刚撤开时仍容许一次降险短退；不把失去掩护误判成已安全。
+	c.active=not c.overflow and #c.heroes>=2 and c.engaged and c.range>0
+		and (supported or now<(s.contextUntil or -90))
 	if not c.active then return c end
 	local observation=Towers.Observe(bot,'koakuma_position')
 	c.towers=observation.towers;c.available=observation.available
@@ -128,6 +160,51 @@ local function Covered(point,enemy,allies)
 		and Geometry.SegmentDistanceToPoint(point,enemy.point,ally.point)<280 then return true end
 	end
 	return false
+end
+local function Boundary(bot,s,c,now)
+	local friend,best=nil,math.huge
+	for _,ally in ipairs(c.allies) do
+		local value=Distance(ally.point,c.target:GetLocation())
+		if ally.unit==s.frontUnit and now<(s.frontUntil or -90) then value=value-120 end
+		if value<best then friend,best=ally,value end
+	end
+	if friend then
+		if s.frontUnit~=friend.unit then s.frontUnit=friend.unit;s.frontUntil=now+HOLD end
+		c.front=Copy(friend.point)
+		local target=c.target:GetLocation()
+		local length=Distance(c.front,target)
+		if length>0.001 then c.back={x=(c.front.x-target.x)/length,y=(c.front.y-target.y)/length} end
+	end
+	c.threats={}
+	local function Add(point,radius,weight)
+		if radius<=0 or radius>4096 or #c.threats>=24 then c.guardOverflow=true;return end
+		c.threats[#c.threats+1]={point=point,radius=radius,weight=weight}
+	end
+	for _,enemy in ipairs(c.enemies) do
+		Add(enemy.point,math.max(300,enemy.range+96),(enemy.target==bot and 1.35 or 1)
+			*(Covered(c.origin,enemy,c.allies) and 0.72 or 1))
+	end
+	for _,zone in ipairs(c.zones) do
+		if zone.expiresAt>now and zone.center then Add(zone.center,(tonumber(zone.effectiveRadius or zone.radius) or 0)+c.margin,2) end
+	end
+	for _,tower in ipairs(c.towers) do
+		if tower.center then Add(tower.center,(tonumber(tower.effectiveRadius or tower.radius) or 0)+96,2) end
+	end
+end
+local function OutputAvailable(bot,c)
+	local canCast,canAttack=false,false
+	for _,enemy in ipairs(c.heroes) do
+		local distance=GetUnitToUnitDistance(bot,enemy)
+		if not bot:IsDisarmed() and not enemy:IsAttackImmune() and distance<=bot:GetAttackRange() then canAttack=true end
+		if not enemy:IsMagicImmune() and not enemy:HasModifier('modifier_item_sphere_target') then
+			for _,spell in ipairs(c.castable) do
+				if distance<=spell.range and (spell.name~='ability_thdots_koakuma01'
+					or not enemy:HasModifier('modifier_item_green_dam_barrier')
+					or bot:HasModifier('modifier_item_pomojinlingli')) then canCast=true end
+			end
+		end
+	end
+	return canCast,canCast or canAttack
 end
 local function Evaluate(c,point)
 	local risk,nearest,pressure,cover=0,math.huge,0,0
@@ -174,12 +251,13 @@ local function Project(origin,point,step)
 		origin.y+(point.y-origin.y)*step/distance,origin.z)
 end
 local function ChoosePoint(bot,s,c,current,now)
-	local step=math.min(230,bot:GetCurrentMovementSpeed()*0.65)
-	if step<128 then return nil end
+	local step=math.min(180,bot:GetCurrentMovementSpeed()*0.35)
+	if step<80 then return nil end
 	local origin,target=c.origin,c.target:GetLocation()
 	local candidates={}
 	local function Add(point)
-		if #candidates<12 and Distance(origin,point)>=128 and Distance(origin,point)<=step+1 then candidates[#candidates+1]=point end
+		if #candidates<12 and Distance(origin,point)>=80 and Distance(origin,point)<=step+1
+		and Distance(point,target)>=current.distance-16 then candidates[#candidates+1]=point end
 	end
 	if s.anchor and Distance(origin,s.anchor)<=step then Add(Copy(s.anchor)) end
 	local angle=math.atan2(origin.y-target.y,origin.x-target.x)
@@ -200,28 +278,27 @@ local function ChoosePoint(bot,s,c,current,now)
 				ally.point.y+ay*250+ax*side,origin.z),step))
 		end
 	end
-	local bestPoint,bestValue,bestStats=nil,current.score-0.15,current
+	local bestPoint,bestValue,bestStats=nil,current.risk-0.08,current
 	for _,point in ipairs(candidates) do
 		if PathSafe(c,point) then
 			local stats=Evaluate(c,point)
-			local value=stats.score+Distance(origin,point)/1600
-			-- 冷却/缺蓝时仍可降低真实危险，但不为暂时无法输出的射程收益前压。
-			if (c.spellReady or stats.risk<=current.risk-0.08) and value<bestValue then
+			-- 只购买实际降险收益；射程更理想不再产生独立ROAM候选。
+			local value=stats.risk+Distance(origin,point)/4000
+			if stats.risk<=current.risk-0.10 and value<bestValue then
 				bestPoint,bestValue,bestStats=point,value,stats
 			end
 		end
 	end
 	-- 保留短时有效旧点；风险恶化时立即放弃，不为迟滞硬撑危险落点。
-	if s.point and now<(s.pointUntil or -90) and Distance(origin,s.point)>=128
-	and Distance(origin,s.point)<=step+1 and PathSafe(c,s.point) then
+	if s.point and now<(s.pointUntil or -90) and Distance(origin,s.point)>=80
+	and Distance(origin,s.point)<=step+1 and Distance(s.point,target)>=current.distance-16 and PathSafe(c,s.point) then
 		local old=Evaluate(c,s.point)
-		if (c.spellReady or old.risk<=current.risk-0.08)
-		and old.risk<=bestStats.risk+0.08 and old.score+Distance(origin,s.point)/1600<=bestValue+0.10 then
-			bestPoint,bestStats,bestValue=s.point,old,old.score+Distance(origin,s.point)/1600
+		if old.risk<=current.risk-0.10 and old.risk<=bestStats.risk+0.04
+		and old.risk+Distance(origin,s.point)/4000<=bestValue+0.04 then
+			bestPoint,bestStats,bestValue=s.point,old,old.risk+Distance(origin,s.point)/4000
 		end
 	end
-	if not bestPoint or current.score-bestValue<0.18 then return nil end
-	if bestStats.risk>current.risk+0.03 then return nil end
+	if not bestPoint or current.risk-bestStats.risk<0.10 then return nil end
 	if not s.point or Distance(bestPoint,s.point)>64 then s.pointUntil=now+HOLD end
 	s.point=Copy(bestPoint)
 	return s.point,bestStats
@@ -232,43 +309,68 @@ function P.Update(bot)
 	if s.lastAt and now<s.lastAt then Clear(bot,s,'clock_reset');s.nextAt=-90;s.retryAt=-90 end
 	s.lastAt=now
 	if J.IsRetreating(bot) or J.IsSeriouslyRetreating(bot) then return Clear(bot,s,'retreat') end
-	if now<s.nextAt and s.advice and (not s.advice.target or Visible(s.advice.target)) then
+	if s.lease and now>=s.lease.deadline then Release(bot,s,'lease_deadline') end
+	local defend=Defend.GetPositionMission(bot)
+	local defendKey=defend and (tostring(defend.lane)..':'..defend.key) or nil
+	if now<s.nextAt and s.advice and s.defendKey==defendKey and (not s.advice.target or Visible(s.advice.target))
+	and (not s.snapshot or Distance(bot:GetLocation(),s.snapshot.origin)<=192) then
 		s.advice.bridgeReady=s.bridgeReady and now<(s.bridgeUntil or -90)
 		return s.advice
 	end
-	s.nextAt=now+INTERVAL
-	local c=Snapshot(bot,now);c.bot=bot
+	s.nextAt,s.defendKey=now+INTERVAL,defendKey
+	local c=Snapshot(bot,now,s);c.bot=bot
 	if not c.active then return Clear(bot,s,'no_teamfight') end
 	c.target=PickTarget(bot,s,c,now)
 	if not c.target then return Clear(bot,s,'no_target') end
 	-- 目标身份改变就废弃旧任务，不能把旧位置租约套在新交战目标上。
 	if (s.plan and s.plan.positionTarget~=c.target) or (s.lease and s.lease.positionTarget~=c.target) then
-		s.plan,s.lease=nil,nil;s.retryAt=now+HOLD
+		Release(bot,s,'target_changed')
 	end
-	-- 原地安全圆不能随每次采样向前滑动；仅上下文重入或明显外部位移重建锚点。
-	if not s.anchor or Distance(c.origin,s.anchor)>320 then s.anchor=Copy(c.origin) end
 	local current=Evaluate(c,c.origin)
-	local point,stats=ChoosePoint(bot,s,c,current,now)
+	c.canCast,c.canOutput=OutputAvailable(bot,c)
+	local enter=bot:HasModifier('modifier_koakuma04') and 0.22 or ENTER_RISK
+	local danger=current.risk>=enter or (current.pressure>0 and current.risk>=0.18)
+		or (current.nearest<300 and current.cover==0)
+	local urgent=current.risk>=URGENT_RISK or current.pressure>=2 or current.nearest<250
+	local opportunity=c.canCast or now<(s.spellOpportunityUntil or -90)
+	local point,stats
+	if (danger or (s.lease and current.risk>EXIT_RISK) or defend)
+	and (not opportunity or urgent or defend) then point,stats=ChoosePoint(bot,s,c,current,now) end
+	Boundary(bot,s,c,now)
 	s.snapshot=c
-	if s.lease and (now>=s.lease.deadline or not Visible(s.lease.positionTarget)
+	if defend then
+		-- 有效防线仍由守塔持有任务和锚点，R2不另起模式拉扯。
+		if s.lease or s.plan then Release(bot,s,'defend_anchor_handoff') end
+		if point and current.risk>=0.20 and stats.risk<=current.risk-0.08
+		and Defend.TryPositionCover(bot,defend,point) then
+			defend=Defend.GetPositionMission(bot)
+			s.defendKey=defend and (tostring(defend.lane)..':'..defend.key) or nil
+		end
+		local anchor=defend and defend.location or c.origin
+		s.anchor=Distance(c.origin,anchor)<=320 and Copy(anchor) or Copy(c.origin)
+		point,stats=nil,nil
+	end
+	if s.lease and (not Visible(s.lease.positionTarget)
 		or not PathSafe(c,s.lease.location) or Evaluate(c,s.lease.location).risk>s.lease.risk+0.15
-		or (not c.spellReady and Distance(c.origin,s.lease.location)>48
-			and Evaluate(c,s.lease.location).risk>current.risk-0.08)) then
-		s.lease=nil;s.plan=nil;s.retryAt=now+HOLD
+		or current.risk<=EXIT_RISK or (opportunity and not urgent)) then
+		Release(bot,s,current.risk<=EXIT_RISK and 'safe_again' or opportunity and not urgent and 'spell_opportunity' or 'lease_invalid')
+		point,stats=nil,nil
 	end
 	local relocating=s.lease~=nil
 	if relocating then point=s.lease.location;stats=Evaluate(c,point) end
-	local accepted=Publish(bot,s,true,relocating,relocating and point or s.anchor,s.lease and s.lease.deadline)
-	s.publishedActive=true
-	s.advice={active=true,target=c.target,point=point and Copy(point) or Copy(s.anchor),needsMove=point~=nil,
+	-- 没有可输出的原地动作，也没有已提交短退时不封原生入口；候选不能提前取得控制权。
+	local nativeActive=relocating or (c.canOutput and not c.guardOverflow)
+	local accepted=Publish(bot,s,nativeActive,relocating,relocating and point or c.origin,s.lease and s.lease.deadline)
+	s.advice={active=true,target=c.target,point=point and Copy(point) or Copy(c.origin),needsMove=point~=nil,
 		bridgeReady=accepted,safeForCast=current.nearest>=250 and current.risk<=0.80 and current.pressure<2,
 		risk=current.risk,candidateRisk=stats and stats.risk or current.risk,range=c.range,spellReady=c.spellReady,sampledAt=now,
-		reason=point and 'safer_spell_band' or 'hold_spell_band'}
+		urgent=urgent,danger=danger,canCast=opportunity,canOutput=c.canOutput,relocating=relocating,
+		defendMission=defend~=nil,reason=defend and ('defend_'..defend.phase) or (point and 'safer_spell_band' or 'hold_spell_band')}
 	return s.advice
 end
 function P.GetAdvice(bot) return P.Update(bot) end
 local function Eligible(bot,advice)
-	return advice.active and advice.bridgeReady and advice.needsMove
+	return advice.active and advice.bridgeReady and advice.needsMove and not advice.defendMission
 		and not Actions.Protected(bot) and not J.CanNotUseAction(bot) and not bot:IsRooted()
 		and not J.IsRetreating(bot) and not J.IsSeriouslyRetreating(bot)
 end
@@ -277,25 +379,27 @@ function P.Prepare(bot)
 	if not Hero(bot) or not Eligible(bot,advice) then return nil,0 end
 	local s,now=State(bot),DotaTime()
 	if now<s.retryAt then return nil,0 end
-	if not advice.spellReady and advice.candidateRisk>advice.risk-0.08 then return nil,0 end
-	if s.plan and now>=s.plan.deadline then s.plan=nil;s.retryAt=now+HOLD;return nil,0 end
+	if not advice.danger and not s.lease then return nil,0 end
+	if (advice.canCast or now<(s.spellOpportunityUntil or -90)) and not advice.urgent then return nil,0 end
+	if advice.candidateRisk>advice.risk-0.10 then return nil,0 end
+	if s.plan and now>=s.plan.deadline then Release(bot,s,'candidate_deadline');return nil,0 end
 	if not s.plan then
 		local distance=GetUnitToLocationDistance(bot,advice.point)
-		local seconds=distance/math.max(1,bot:GetCurrentMovementSpeed())+0.12
-		if distance<128 or distance>250 or seconds>0.8 then return nil,0 end
+		local seconds=distance/math.max(1,bot:GetCurrentMovementSpeed())+0.08
+		if distance<80 or distance>180 or seconds>0.5 then return nil,0 end
 		s.serial=s.serial+1
 		s.plan={executionVersion=2,key='koakuma_position:'..s.serial,provider='koakuma_position',intent='move',
 			positionTarget=advice.target,location=Copy(advice.point),risk=advice.candidateRisk,preparedAt=now,
-			positionDefensive=advice.risk>=0.20 and advice.candidateRisk<=advice.risk-0.08,
-			deadline=now+math.min(0.8,seconds),stallSeconds=0.40,tolerance=48,arrivalRadius=48,
-			progressPolicy='distance',mode=BOT_MODE_ROAM,reason='koakuma_safer_spell_band'}
+			positionDefensive=true,positionScore=advice.urgent and 0.985 or 0.965,
+			deadline=now+seconds,stallSeconds=0.30,tolerance=40,arrivalRadius=40,
+			progressPolicy='distance',mode=BOT_MODE_ROAM,reason='koakuma_danger_step'}
 		Note(bot,'prepared',s.plan,'bounded_correction')
 	end
 	if s.plan.positionTarget~=advice.target or not Visible(s.plan.positionTarget) or not PathSafe(s.snapshot,s.plan.location)
 	or Evaluate(s.snapshot,s.plan.location).risk>s.plan.risk+0.15 then return nil,0 end
 	local task={};for key,value in pairs(s.plan) do task[key]=value end
 	task.validUntil=math.min(now+0.30,task.deadline)
-	return task,0.98
+	return task,task.positionScore
 end
 function P.Start(bot,task)
 	local advice=P.Update(bot)
@@ -320,31 +424,43 @@ function P.Execute(bot,task)
 	local s,now=State(bot),DotaTime()
 	if not s.lease or s.lease.key~=task.key or task.positionTarget~=advice.target
 		or not Eligible(bot,advice) or now>=task.deadline then
-		return {status='INVALID',reason='koakuma_position_lease_invalid'}
+		return {status='COMPLETE',reason='koakuma_position_handoff'}
 	end
 	local distance=GetUnitToLocationDistance(bot,task.location)
-	if distance<=48 then
-		s.anchor=Copy(task.location)
+	if distance<=40 or Evaluate(s.snapshot,bot:GetLocation()).risk<=EXIT_RISK then
 		return {status='COMPLETE',reason='koakuma_position_arrived'}
 	end
 	if not PathSafe(s.snapshot,task.location) then return {status='BLOCKED',reason='koakuma_position_path_changed'} end
 	local before=Tasks.Capture(bot)
 	-- 复用普通动作意图；同一短步不强制重发，不清施法队列，也不发STOP。
-	Actions.Move(bot,task.location,48,'move',false,'roam')
+	Actions.Move(bot,task.location,40,'move',false,'roam')
 	return Tasks.ResultAfter(bot,task,before)
 end
 function P.End(bot,task,reason)
 	if not Hero(bot) then return end
 	local s=State(bot)
-	if s.lease and (not task or s.lease.key==task.key) then s.lease=nil end
-	if s.plan and (not task or s.plan.key==task.key) then s.plan=nil end
-	s.retryAt=DotaTime()+HOLD
-	if s.advice and s.advice.active then
-		s.advice.bridgeReady=Publish(bot,s,true,false,s.anchor)
-	else Publish(bot,s,false,false) end
-	Note(bot,'ended',task,reason)
+	if task and (not s.lease or s.lease.key~=task.key) and (not s.plan or s.plan.key~=task.key) then return end
+	Release(bot,s,reason)
+end
+function P.NoteSpellOpportunity(bot,available)
+	if Hero(bot) then State(bot).spellOpportunityUntil=available and DotaTime()+0.20 or -90 end
+end
+function P.OnCast(bot)
+	if not Hero(bot) then return end
+	local s=State(bot)
+	-- 已发单技能沿用Actions保护；只交还位置任务，不清队列或重放旧移动。
+	if s.lease or s.plan then Release(bot,s,'cast_handoff') end
+	s.nextAt=-90
+end
+function P.YieldToCombat(bot)
+	if not Hero(bot) then return false end
+	local s=State(bot)
+	return DotaTime()<(s.handoffUntil or -90) and s.advice and s.advice.active and s.advice.canOutput
 end
 function P.SafePoint(bot,point)
+	-- 普通射程跳跃也不能另起前压点；紧急逃生另有入口，保持原有生存优先级。
+	local defend=Hero(bot) and Defend.GetPositionMission(bot) or nil
+	if defend and (point==nil or Distance(point,defend.location)>80) then return false end
 	local advice=P.Update(bot)
 	if not advice.active then return true end
 	local c=State(bot).snapshot

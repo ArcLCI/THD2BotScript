@@ -1,5 +1,7 @@
 -- 只在实际 Action 返回后记录所用快照；不发单，不向游戏侧传递私有 Bot 状态。
 local T = {ENABLED = true}
+local Motion = require(GetScriptDirectory()..'/THDFuncLib/movement_prediction')
+local LongStop = require(GetScriptDirectory()..'/THDFuncLib/long_stop_trace')
 local states = setmetatable({}, {__mode = 'k'})
 local function Token(value)
 	if type(value) == 'number' then return string.format('%.4f', value) end
@@ -16,7 +18,38 @@ local function Emit(bot, event, fields)
 	print(text)
 end
 
-function T.Order(bot, ability, point, solution, branch, effectDelay, orderTiming)
+local function HasStudyBudget(bot)
+	local s=states[bot]
+	return T.ENABLED and (not s or s.second~=math.floor(GameTime()) or s.count<2)
+end
+
+-- 只在衣玖已经决定发单的帧计算两档旁路预测；100ms直接用原快照，绝不重选落点。
+function T.IkuLeads(bot, solution)
+	local snap = solution and solution.prediction
+	if not HasStudyBudget(bot) or not snap or snap.at ~= GameTime() or math.abs(snap.delay-0.100)>0.0001 then return end
+	local bands = {}
+	for i=1,math.min(24,#snap.records) do
+		local rec=snap.records[i]
+		if rec.prediction.at==snap.at then
+			local a,b=Motion.Peek(bot,rec.unit,0.133),Motion.Peek(bot,rec.unit,0.167)
+			if a and b and a.at==snap.at and b.at==snap.at then bands[i]={a,b} end
+		end
+	end
+	return bands
+end
+
+-- 单目标/残影诱导分支保留原发单点，只观察同帧预测，不能标成采用了 R2 选点。
+function T.DelayedSnapshot(bot, ability, point, input, kind)
+	if not HasStudyBudget(bot) or not input then return nil end
+	if kind=='aoe' then return input end
+	local delay=ability:GetCastPoint()+ability:GetSpecialValueFloat('delay')
+	local p=Motion.Peek(bot,input,delay)
+	if not p then return nil end
+	return {targetloc=point, prediction={at=p.at,delay=delay,radius=ability:GetSpecialValueFloat('radius'),
+		kind=kind,records={{unit=input,prediction=p}}}}
+end
+
+function T.Order(bot, ability, point, solution, branch, effectDelay, orderTiming, bands)
 	if not T.ENABLED then return end
 	local now = GameTime()
 	local s = states[bot]
@@ -30,7 +63,7 @@ function T.Order(bot, ability, point, solution, branch, effectDelay, orderTiming
 		if s.gapSecond ~= s.second then
 			s.gapSecond = s.second
 			Emit(bot, 'gap', {scope = 'bot_orders', ability = ability:GetName(),
-				from_time = DotaTime(), until_time = DotaTime()+s.second+1-now,
+				from_time = DotaTime(), until_time = DotaTime()+s.second+1-now, all_abilities = true,
 				first_omitted_order = s.sequence, reason = 'order_group_budget'})
 		end
 		return
@@ -55,12 +88,16 @@ function T.Order(bot, ability, point, solution, branch, effectDelay, orderTiming
 		effect_delay = effectDelay, prediction_age = valid and returnGameTime-snapshot.at,
 		tag = valid and snapshot.tag, radius = valid and snapshot.radius, count = solution and solution.count,
 		candidates = #records, logged_candidates = math.min(24, #records), dropped_orders = s.dropped,
-		link = valid and 'exact_selected_snapshot' or 'missing_or_stale_snapshot',
+		link = valid and (snapshot.kind and 'same_tick_shadow_snapshot' or 'exact_selected_snapshot') or 'missing_or_stale_snapshot',
+		study = (branch=='ikuEx' or branch=='tojiko02' or branch=='tojiko04') and 'LEAD-R1' or nil,
+		policy_point = valid and (snapshot.kind or 'aoe') or nil,
 		evidence = 'action_call_returned_not_cast_or_hit'})
 	s.dropped = 0
 	for i = 1, math.min(24, #records) do
 		local record = records[i]
 		local p, unit = record.prediction, record.unit
+		local pair = bands and bands[i]
+		local a,b = pair and pair[1],pair and pair[2]
 		local dx, dy = p.point.x-point.x, p.point.y-point.y
 		Emit(bot, 'prediction', {order = s.sequence, prediction = i, ability = ability:GetName(),
 			target_pid = unit:GetPlayerID(), target = unit:GetUnitName(), target_ref = tostring(unit),
@@ -69,8 +106,13 @@ function T.Order(bot, ability, point, solution, branch, effectDelay, orderTiming
 			native_weight = p.nativeWeight, hold_weight = p.holdWeight,
 			origin_x = p.origin.x, origin_y = p.origin.y, predicted_x = p.point.x, predicted_y = p.point.y,
 			native_x = p.native.x, native_y = p.native.y, error_radius = p.errorRadius,
+			r133_x=a and a.point.x, r133_y=a and a.point.y, n133_x=a and a.native.x, n133_y=a and a.native.y,
+			r167_x=b and b.point.x, r167_y=b and b.point.y, n167_x=b and b.native.x, n167_y=b and b.native.y,
 			inside = dx*dx+dy*dy <= snapshot.radius*snapshot.radius,
-			evidence = 'selected_snapshot_not_hit'})
+			evidence = snapshot.kind and 'shadow_reference_not_issued_point' or 'selected_snapshot_not_hit'})
+		if branch=='tojiko04' and snapshot.kind~='residual_setup' then
+			LongStop.Start(bot,ability:GetName(),s.sequence,i,unit,p)
+		end
 	end
 end
 return T

@@ -93,8 +93,8 @@ function M.ProgressScore(bot,name,score,silent)
 	local adjusted=math.min(ExecutionConfig.PROGRESS_VALUE_CAP,score+ExecutionConfig.PROGRESS_VALUE_BONUS)
 	if not silent and ExecutionConfig.DEBUG and DotaTime()-(state.valueLogAt or -90)>=2 then
 		state.valueLogAt=DotaTime()
-		print(string.format('[BOT][TaskValue] run=%s time=%.3f pid=%s owner=%s raw=%.3f value=%.3f progress_age=%.3f',
-			ExecutionConfig.RUN_ID,DotaTime(),bot:GetPlayerID(),name,score,adjusted,DotaTime()-observation.verifiedAt))
+		print(string.format('[BOT][TaskValue] run=%s time=%.3f pid=%s team=%s owner=%s raw=%.3f value=%.3f progress_age=%.3f',
+			ExecutionConfig.RUN_ID,DotaTime(),bot:GetPlayerID(),bot:GetTeam(),name,score,adjusted,DotaTime()-observation.verifiedAt))
 	end
 	return adjusted
 end
@@ -133,8 +133,8 @@ function M.NoteAlternative(bot,name,score,candidate)
 	local snapshot=candidate.snapshot or {}
 	local function Value(value) return tostring(value):gsub('%s','_') end
 	-- 仅记录切换依据，不增加或抑制任何候选分数；避免把真实回防误当抖动。
-	print(string.format('[BOT][TaskAlternative] run=%s time=%.3f pid=%s from=%s to=%s current_key=%s candidate_key=%s current_desire=%.3f offered=%.3f raw=%s current_progress_age=%.3f current_action=%s goal_separation=%.1f candidate_distance=%.1f enemy_heroes=%d base_pressure=%s reason=%s',
-		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),currentName,name,Value(current and current.key),Value(candidate.key),
+	print(string.format('[BOT][TaskAlternative] run=%s time=%.3f pid=%s team=%s from=%s to=%s current_key=%s candidate_key=%s current_desire=%.3f offered=%.3f raw=%s current_progress_age=%.3f current_action=%s goal_separation=%.1f candidate_distance=%.1f enemy_heroes=%d base_pressure=%s reason=%s',
+		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),bot:GetTeam(),currentName,name,Value(current and current.key),Value(candidate.key),
 		bot:GetActiveModeDesire(),score,Value(candidate.progressBaseScore or score),
 		observation and observation.verifiedAt and now-observation.verifiedAt or -1,Value(bot:GetCurrentActionType()),separation,
 		to and GetUnitToLocationDistance(bot,to) or -1,#(snapshot.lEnemyHeroesAroundLoc or {}),Value(snapshot.nEnemyUnitsAroundAncient),Value(candidate.reason)))
@@ -251,8 +251,8 @@ local function ExecutionLog(bot,name,result,task)
 	local detail=rejected and rejected.detail
 	local executionReason='not_committed'
 	if task and task==state.active and M.IsExecutionActive then local _,why=M.IsExecutionActive(bot,name);executionReason=why end
-	print(string.format('[BOT][Execution] run=%s time=%.3f pid=%s mode=%s desire=%.3f owner=%s provider=%s key=%s generation=%s status=%s reason=%s action=%s target=%s x=%s y=%s age=%s deadline=%s progress_at=%s retry_at=%s from_provider=%s to_provider=%s bot_x=%.1f bot_y=%.1f rejected_x=%s rejected_y=%s rejected_stage=%s rejected_reason=%s suppressed=%d task_reason=%s sample_index=%s sample_count=%s sample_x=%s sample_y=%s origin_passable=%s',
-		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),bot:GetActiveMode(),bot:GetActiveModeDesire(),name,
+	print(string.format('[BOT][Execution] run=%s time=%.3f pid=%s team=%s mode=%s desire=%.3f owner=%s provider=%s key=%s generation=%s status=%s reason=%s action=%s target=%s x=%s y=%s age=%s deadline=%s progress_at=%s retry_at=%s from_provider=%s to_provider=%s bot_x=%.1f bot_y=%.1f rejected_x=%s rejected_y=%s rejected_stage=%s rejected_reason=%s suppressed=%d task_reason=%s sample_index=%s sample_count=%s sample_x=%s sample_y=%s origin_passable=%s',
+		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),bot:GetTeam(),bot:GetActiveMode(),bot:GetActiveModeDesire(),name,
 		Token(task and task.provider),Token(task and task.key),Token(task and task.generation),result.status,Token(result.reason),
 		bot:GetCurrentActionType(),Token(task and task.target),Token(task and task.location and task.location.x),
 		Token(task and task.location and task.location.y),Token(task and now-task.preparedAt),
@@ -266,7 +266,7 @@ local function ExecutionLog(bot,name,result,task)
 			Token(task and now>=(task.validUntil or -90)),Token(task and task.committedAt),
 			Token(task and task.location and GetUnitToLocationDistance(bot,task.location)),Token(executionReason))
 		..string.format(' actor_token=%s actor_name=%s actor_is_current=%s mission_id=%s mission_phase=%s value_best=%s value_verified_at=%s',
-			Token(bot),Token(bot:GetUnitName()),Token(bot==GetBot()),Token(task and ValueIdentity(task,name)),
+			Token(bot),Token(bot:GetUnitName()),Token(bot==GetBot()),Token(task and (task.missionId or ValueIdentity(task,name))),
 			Token(task and ((task.pushJourney and task.pushJourney.phase) or task.missionPhase or task.reason)),
 			Token(state.valueObservation and state.valueObservation.distance),Token(state.valueObservation and state.valueObservation.verifiedAt)))
 end
@@ -337,6 +337,11 @@ function M.CanOfferExecutable(bot,name,score,task)
 	if not ExecutableValid(bot,task) then return false,'candidate_invalid_or_expired' end
 	if state and now<(state.retryAt or -90) then return false,'retry_pending',state.retryAt end
 	if Actions.Protected(bot) then return false,'protected_lifecycle' end
+	-- 新建与缓存的普通拾取候选都让出原生撤退；已发拾取仍按原期限完成确认。
+	if name=='roam' and task.provider=='resource_pickup' and task.pickupAt==nil
+	and bot:GetActiveMode()==BOT_MODE_RETREAT then
+		return false,'native_retreat_resource_pickup'
+	end
 	local previous=state and (state.active or state.previousExecution)
 	if previous and previous.key==task.key and now>=(previous.deadline or math.huge) then
 		return false,'inherited_deadline_expired'
@@ -350,8 +355,8 @@ local function AdmissionLog(bot,name,score,task,accepted,reason)
 	if reason=='no_positive_score' then return end
 	if now-(state.admissionLogAt or -90)<ExecutionConfig.LOG_INTERVAL then return end
 	state.admissionLogAt=now
-	print(string.format('[BOT][ExecutionAdmission] run=%s time=%.3f pid=%s owner=%s key=%s provider=%s requested_score=%s offered_score=%s reason=%s retry_at=%s valid_until=%s deadline=%s',
-		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),name,Token(task and task.key),Token(task and task.provider),Token(score),
+	print(string.format('[BOT][ExecutionAdmission] run=%s time=%.3f pid=%s team=%s owner=%s key=%s provider=%s requested_score=%s offered_score=%s reason=%s retry_at=%s valid_until=%s deadline=%s',
+		ExecutionConfig.RUN_ID,now,bot:GetPlayerID(),bot:GetTeam(),name,Token(task and task.key),Token(task and task.provider),Token(score),
 		Token(accepted),Token(reason),Token(state.retryAt),Token(task and task.validUntil),Token(task and task.deadline)))
 end
 function M.OfferExecutable(bot,name,score,task)
@@ -468,6 +473,12 @@ function M.MatchingAction(bot,task)
 	local kind=bot:GetCurrentActionType()
 	if kind==BOT_ACTION_TYPE_ATTACK then return Actions.ValidTarget(task.target) and bot:GetAttackTarget()==task.target end
 	local intent=bot.THD_ActionIntent
+	if task.provider=='defend' then
+		local expected=task.moveKind=='direct' and BOT_ACTION_TYPE_MOVE_TO_DIRECTLY
+			or task.moveKind=='attack_move' and BOT_ACTION_TYPE_ATTACKMOVE or BOT_ACTION_TYPE_MOVE_TO
+		return kind==expected and intent~=nil and intent.mode==bot:GetActiveMode() and intent.owner==task.owner
+			and intent.executionKey==task.key and intent.executionGeneration==task.generation
+	end
 	if kind~=BOT_ACTION_TYPE_MOVE_TO or intent==nil or intent.mode~=bot:GetActiveMode() then return false end
 	if intent==task.actionIntent then return true end
 	if task.location and intent.location then
@@ -549,7 +560,8 @@ function M.HasOtherExecution(bot,name)
 			local task=state.active
 			if (task.executionVersion~=2 and M.Valid(bot,task) and DotaTime()-(task.scoredAt or -90)<2)
 			or (task.executionVersion==2 and M.IsExecutionActive(bot,other)
-				and (task.mode or ({roam=BOT_MODE_ROAM,push_1=BOT_MODE_PUSH_TOWER_TOP,push_2=BOT_MODE_PUSH_TOWER_MID,push_3=BOT_MODE_PUSH_TOWER_BOT})[other])==bot:GetActiveMode()) then return true end
+				and (task.mode or ({roam=BOT_MODE_ROAM,push_1=BOT_MODE_PUSH_TOWER_TOP,push_2=BOT_MODE_PUSH_TOWER_MID,push_3=BOT_MODE_PUSH_TOWER_BOT,
+					defend_1=BOT_MODE_DEFEND_TOWER_TOP,defend_2=BOT_MODE_DEFEND_TOWER_MID,defend_3=BOT_MODE_DEFEND_TOWER_BOT})[other])==bot:GetActiveMode()) then return true end
 		end
 	end
 	return false

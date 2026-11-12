@@ -1,5 +1,5 @@
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
--- 后手核心的有界站位/跟进任务；原生动态系数仍只负责放行后的战斗积极性。
+-- 站位只补输出空隙；已接战的爆发/跟进仍保留有界生命周期。
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 local Geometry = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/avoidance_geometry')
@@ -7,14 +7,27 @@ local Towers = require(GetScriptDirectory() .. '/THDFuncLib/modes/shared/tower_s
 local Skill = require(GetScriptDirectory() .. '/THDFuncLib/modes/evasive/skill_avoidance')
 local CombatPower = require(GetScriptDirectory() .. '/THDFuncLib/combat_power')
 local Burst = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_burst')
+local Config = require(GetScriptDirectory() .. '/THDFuncLib/heroes/tei/tei_config')
 local Coordinator = require(GetScriptDirectory() .. '/THDFuncLib/modes/roam/roam_coordinator')
+local Tasks = require(GetScriptDirectory() .. '/THDFuncLib/modes/shared/mode_task')
 local G = {}
-local RUN = 'TEI-ENGAGE-R8-20261011'
+local RUN = 'TEI-ENGAGE-R14-20261030'
 local OWNER = 'tei_engagement'
+local WAIT_TIME = 0.8
+local WAIT_RETRY = 6.0
 
 local function Enemy(bot, unit)
 	return Actions.ValidTarget(unit) and unit:IsHero() and unit:GetTeam() ~= bot:GetTeam()
 		and not unit:IsInvulnerable() and not unit:IsAttackImmune() and not J.IsSuspiciousIllusion(unit)
+end
+
+local function CurrentAttack(bot)
+	local target=bot:GetAttackTarget()
+	if not bot:IsDisarmed() and bot:GetCurrentActionType()==BOT_ACTION_TYPE_ATTACK
+	and Actions.ValidTarget(target) and target:GetTeam()~=bot:GetTeam()
+	and not target:IsInvulnerable() and not target:IsAttackImmune()
+	and GetUnitToUnitDistance(bot,target)<=bot:GetAttackRange()+50 then return target end
+	return nil
 end
 
 local function Ally(bot, unit)
@@ -137,7 +150,8 @@ local function WaitPoint(bot,front,target,enemies)
 		for _,angle in ipairs({0,30,-30}) do
 			local point=front:GetLocation()+Rotate(away,angle)*offset
 			local distance=Geometry.Distance(bot:GetLocation(),point)
-			if distance<=900 and distance<bestDistance and SafePoint(bot,point,enemies,true,front,target) then best,bestDistance=point,distance end
+			if distance<=math.min(300,bot:GetCurrentMovementSpeed()*WAIT_TIME) and distance<bestDistance
+			and SafePoint(bot,point,enemies,true,front,target) then best,bestDistance=point,distance end
 		end
 	end
 	return best
@@ -147,6 +161,23 @@ local function Reachable(bot,target)
 	local gap=math.max(0,GetUnitToUnitDistance(bot,target)-bot:GetAttackRange()+50)
 	local item=JumpItem(bot)
 	return gap<=500 or (item~=nil and gap<=Special(item,'AbilityCastRange',499)-30)
+end
+
+local function ReadyEntryItem(bot,target)
+	if bot:IsRooted() or bot:IsMuted() then return false end
+	local gap=math.max(0,GetUnitToUnitDistance(bot,target)-bot:GetAttackRange()+50)
+	local item=JumpItem(bot)
+	if item and gap<=Special(item,'AbilityCastRange',499)-30 then return true end
+	local neutral=bot:GetItemInSlot(16)
+	if not neutral or not neutral:IsFullyCastable() then return false end
+	local name=neutral:GetName()
+	local range=0
+	if name=='item_fallen_sky' then range=neutral:GetCastRange()
+	elseif name=='item_pogo_stick' or name=='item_ogre_seal_totem' then
+		range=Special(neutral,'leap_distance',300)*(name=='item_ogre_seal_totem' and math.max(1,Special(neutral,'max_bounces',2)) or 1)
+	end
+	-- 只判断是否值得原地先准备；实际突进仍由原入口复核落点、战力和用途。
+	return range>0 and gap<=range-30
 end
 
 local function FollowPoint(bot,target,front,enemies)
@@ -160,13 +191,15 @@ local function FollowPoint(bot,target,front,enemies)
 end
 
 local function Stop(bot,state,success,reason)
+	local intent=bot.THD_ActionIntent
 	if not success and state.issuedMove and bot:GetActiveMode()==BOT_MODE_EVASIVE_MANEUVERS
+	and intent and intent.owner==OWNER and bot:GetCurrentActionType()==BOT_ACTION_TYPE_MOVE_TO
 	and not bot:IsCastingAbility() and not bot:IsUsingAbility() and not bot:IsChanneling() then
 		bot:Action_ClearActions(true);Actions.Forget(bot)
 	end
 	Log(bot,state,success and 'output' or 'release',reason)
 	bot.THD_TeiEngagement=nil
-	bot.THD_TeiEngagementRetryAt=DotaTime()+(success and 1 or 3)
+	bot.THD_TeiEngagementRetryAt=DotaTime()+(state.phase=='wait' and WAIT_RETRY or (success and 1 or 3))
 	if success then
 		Burst.RefreshCombat(bot,state.target,true,false)
 		bot.THD_TeiBurstReleasedAt=DotaTime()
@@ -177,17 +210,37 @@ end
 
 function G.Start(bot,target,validate,guaranteedMooncake)
 	if bot.THD_TeiEngagement or Burst.IsActive(bot) or Burst.InCombat(bot)
-	or DotaTime()<(bot.THD_TeiEngagementRetryAt or -90) or Actions.Protected(bot)
+	or Actions.Protected(bot)
 	or Skill.IsActive(bot) or J.IsTowerEscapeActive(bot) or not Enemy(bot,target) then return false end
-	local opportunity=G.Opportunity(bot,target)
-	if not opportunity.front and not opportunity.solo then return false end
 	if not validate(bot,target) then return false end
-	local point=WaitPoint(bot,opportunity.front,target,Enemies(bot))
-	if not opportunity.allowed and point==nil then return false end
+	local opportunity=G.Opportunity(bot,target)
+	local attacking=CurrentAttack(bot)
+	local inRange=GetUnitToUnitDistance(bot,target)<=bot:GetAttackRange()
+	-- 已有输出时只允许原地补爆发，不能清掉攻击再退回后排找位置。
+	if attacking or inRange then
+		if not inRange or (not opportunity.allowed and attacking~=target) then return false end
+		return Burst.Start(bot,target,validate,guaranteedMooncake,OWNER)
+	end
+	-- 关闭站位接管仍允许有突进物品时原地先开连段，不先跳入场再补增益。
+	if Config.ENGAGEMENT_POSITIONING_ENABLED ~= true then
+		if opportunity.allowed and ReadyEntryItem(bot,target) then
+			return Burst.Start(bot,target,validate,guaranteedMooncake,OWNER)
+		end
+		return false
+	end
+	if DotaTime()<(bot.THD_TeiEngagementRetryAt or -90) then return false end
+	if not opportunity.front and not opportunity.solo then return false end
+	local point
+	if opportunity.allowed then
+		if not Reachable(bot,target) or FollowPoint(bot,target,opportunity.front,Enemies(bot))==nil then return false end
+	else
+		point=WaitPoint(bot,opportunity.front,target,Enemies(bot))
+		if point==nil or GetUnitToLocationDistance(bot,point)<=90 then return false end
+	end
 	local state={phase='wait',target=target,front=opportunity.front,point=point,
-		validate=validate,guaranteedMooncake=guaranteedMooncake,expires=DotaTime()+2.0}
+		validate=validate,guaranteedMooncake=guaranteedMooncake,expires=DotaTime()+WAIT_TIME}
 	bot.THD_TeiEngagement=state
-	bot:Action_ClearActions(true);Actions.Forget(bot)
+	-- 等待候选不持动作锁，也不停止现有动作；取得模式后才执行一次短调整。
 	Log(bot,state,'wait',opportunity.reason)
 	return true
 end
@@ -216,15 +269,20 @@ function G.Update(bot)
 	or bot:IsStunned() or bot:IsHexed() or bot:IsDisarmed() or J.Retreat.ShouldYield(bot,J.Retreat.HIGH) then
 		Stop(bot,state,false,'target_or_safety_changed');return true
 	end
-	if bot:GetActiveMode()~=BOT_MODE_EVASIVE_MANEUVERS then return true end
 	local opportunity=G.Opportunity(bot,state.target)
 	state.front=opportunity.front
 	if state.phase=='wait' then
-		local behindFront=opportunity.solo or not Ally(bot,state.front)
-			or GetUnitToUnitDistance(bot,state.target)>=math.max(400,GetUnitToUnitDistance(state.front,state.target)+250)
-		local hasFollowPoint=GetUnitToUnitDistance(bot,state.target)<=bot:GetAttackRange()
-			or FollowPoint(bot,state.target,state.front,Enemies(bot))~=nil
-		if opportunity.allowed and behindFront and hasFollowPoint and Reachable(bot,state.target) then
+		if Actions.Protected(bot,OWNER) then return false end
+		-- 进入射程即交还输出；调整冷却只约束站位，不妨碍随后原地补技能。
+		if CurrentAttack(bot) or GetUnitToUnitDistance(bot,state.target)<=bot:GetAttackRange() then
+			Stop(bot,state,false,'output_available');return false
+		end
+		if Skill.IsActive(bot) or J.IsTowerEscapeActive(bot) then Stop(bot,state,false,'yield_escape');return false end
+		if opportunity.allowed then
+			if not Reachable(bot,state.target) or FollowPoint(bot,state.target,state.front,Enemies(bot))==nil then
+				Stop(bot,state,false,'no_follow_landing');return false
+			end
+			-- 队友已接战便准备跟进，不再先退到“队友后方250”才能开爆发。
 			local function ValidatePreparation(unit,target)
 				local opening=G.Opportunity(unit,target)
 				return state.validate(unit,target) and opening.allowed and Reachable(unit,target)
@@ -233,27 +291,29 @@ function G.Update(bot)
 			end
 			if Burst.Start(bot,state.target,ValidatePreparation,state.guaranteedMooncake,OWNER) then
 				state.phase='prepare';state.expires=now+6.0;Log(bot,state,'prepare',opportunity.reason);return true
-			elseif Burst.IsReady(bot) then
+			elseif Burst.CanEnterCombat(bot) then
 				state.phase='follow';state.expires=now+1.8
 			else Stop(bot,state,false,'preparation_unavailable');return true end
 		else
-			local point=WaitPoint(bot,state.front,state.target,Enemies(bot))
+			local task=Tasks.Active(bot,'evasive_maneuvers')
+			if bot:GetActiveMode()~=BOT_MODE_EVASIVE_MANEUVERS or not task or task.kind~=OWNER then return false end
+			local point=state.point
 			if point==nil then Stop(bot,state,false,'no_safe_backline');return true end
-			state.point=point
-			if GetUnitToLocationDistance(bot,point)>90 then
-				local _,issued=Actions.Move(bot,point,80,'move',false,OWNER)
-				state.issuedMove=state.issuedMove or issued
-				state.holding=false
-			elseif not state.holding then
-				bot:Action_ClearActions(true);Actions.Forget(bot);state.holding=true
-			end
+			if GetUnitToLocationDistance(bot,point)<=90 then Stop(bot,state,false,'position_reached');return false end
+			-- 固定本次落点，只复核安全，不随队友移动重算站位或原地停火等待。
+			if not SafePoint(bot,point,Enemies(bot),true,state.front,state.target) then Stop(bot,state,false,'no_safe_backline');return false end
+			local accepted,issued=Actions.Move(bot,point,80,'move',false,OWNER)
+			state.issuedMove=state.issuedMove or issued
+			if not accepted then Stop(bot,state,false,'position_move_rejected');return false end
 			return true
 		end
 	end
+	if bot:GetActiveMode()~=BOT_MODE_EVASIVE_MANEUVERS then return true end
 	if state.phase=='prepare' then
-		if not Burst.IsReady(bot) then Stop(bot,state,false,'preparation_aborted');return true end
+		if not Burst.CanEnterCombat(bot) then Stop(bot,state,false,'preparation_aborted');return true end
 		state.phase='follow';state.expires=now+1.8;Log(bot,state,'follow','burst_confirmed')
 	end
+	if not Burst.CanEnterCombat(bot) then Stop(bot,state,false,'burst_window_closed');return true end
 	if not opportunity.allowed then Stop(bot,state,false,'front_contact_lost');return true end
 	if state.phase=='attack_confirm' then
 		if bot:GetAttackTarget()==state.target and bot:GetCurrentActionType()==BOT_ACTION_TYPE_ATTACK then
@@ -294,7 +354,14 @@ function G.GetDesire(bot)
 	if DotaTime()>state.expires and not state.pendingJump and not Burst.IsActive(bot) then
 		Stop(bot,state,false,state.phase..'_timeout');return BOT_MODE_DESIRE_NONE
 	end
-	-- 仅为有目标且有安全站位/接敌动作的短任务保留余量，避免动态Attack抢回未完成步骤。
+	if state.phase=='wait' then
+		if CurrentAttack(bot) or (Enemy(bot,state.target) and GetUnitToUnitDistance(bot,state.target)<=bot:GetAttackRange()) then
+			Stop(bot,state,false,'output_available');return BOT_MODE_DESIRE_NONE
+		end
+		-- 普通站位只竞争中等优先级，攻击与危险撤退可随时取得控制。
+		return BOT_MODE_DESIRE_MODERATE
+	end
+	-- 仅保留已开始的爆发、跟进与跳跃确认，避免中途覆盖已提交动作。
 	return BOT_MODE_DESIRE_ABSOLUTE+0.01
 end
 
@@ -302,7 +369,7 @@ function G.OnEnd(bot)
 	local state=bot and bot.THD_TeiEngagement
 	if not state then return false end
 	if Burst.IsActive(bot) or state.pendingJump then return true end
-	Stop(bot,state,false,'mode_lost');return true
+	Stop(bot,state,false,'mode_lost');return state.phase~='wait'
 end
 
 return G

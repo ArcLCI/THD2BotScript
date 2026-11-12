@@ -127,7 +127,8 @@ end
 function X.IllusionThink(owner, hMinionUnit)
 
 	ownerBot = owner
-	if not IsValidUnit(hMinionUnit) then return end
+	-- 外部回调先核对句柄与同队，避免对敌方查询原生幻象状态。
+	if not IsValidUnit(hMinionUnit) or hMinionUnit:GetTeam() ~= GetTeam() then return end
 	if not hMinionUnit:IsIllusion() then return end
 
 	if hMinionUnit:IsIllusion() then
@@ -180,7 +181,8 @@ end
 function X.DemonThink(owner, hMinionUnit)
 
     ownerBot = owner
-	if not IsValidUnit(hMinionUnit) then return end
+	-- 外部回调先核对句柄与同队，避免对敌方查询原生幻象状态。
+	if not IsValidUnit(hMinionUnit) or hMinionUnit:GetTeam() ~= GetTeam() then return end
     if IsKeyWordUnit("necronomicon",hMinionUnit) then
 
         --[[if IsKeyWordUnit("necronomicon_archer",hMinionUnit) then
@@ -580,6 +582,8 @@ function ConfuseEnemyWithIllusions(bot, hMinionUnit)
 end
 
 function ConsiderRetreat(hMinionUnit, hTarget)
+    -- 保留独立调用入口的同队约束，再读取幻象状态。
+    if not IsValidUnit(hMinionUnit) or hMinionUnit:GetTeam() ~= GetTeam() then return nil end
     if hMinionUnit:IsIllusion() then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderRetreat", "thd2_illusion.lua:ConsiderRetreat:582") end; return nil end
     if ((IsValidUnit(hTarget) and GetHP(hTarget) > 0.5 and hTarget:IsFacingLocation( hMinionUnit:GetLocation(), 20 ))
         or GetHP(hMinionUnit) < 0.25)

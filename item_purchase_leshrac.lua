@@ -1,37 +1,40 @@
+require(GetScriptDirectory()..'/thd2_item_purchase')
+local Profile = require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
 
-require(GetScriptDirectory() ..  "/thd2_item_purchase")
-
-
-local tableItemsToBuy = {
-	"item_horse_red",
-    "item_fan",
-	"item_qijizhixing",
-	"item_nuclear_stick",
-   	"item_horse_king_compressor",
-	"item_recipe_horse_king",
-	"item_zaiezhizhurenxing",
-	"item_zun_glasses",
-	"item_recipe_tuzhushen",
-	"item_bagua",
+-- 两路共用第一把扫把；已买成品的升级只补余料。清单交给共享购买器展开和重试。
+local opening = {'item_broom'}
+local routes = {
+    support = {
+        'item_broom', 'item_qijizhixing', 'item_wind_amulet', 'item_recipe_horse_red',
+        'item_zun_glasses', 'item_recipe_tuzhushen', 'item_shanbibu',
+        'item_nuclear_stick', 'item_yukkuri_stick', 'item_esdw',
+    },
+    damage = {
+        'item_horse_red', 'item_jiao_shou', 'item_wing', 'item_recipe_zaiezhizhurenxing',
+        'item_jeweled_branch', 'item_esdw', 'item_nuclear_stick', 'item_bagua',
+    },
 }
-
-----------------------------------------------------------------------------------------------------
-
-local seed_id = nil
-local next_purchase = -1
-
-
-function ItemPurchaseThink()
-	if seed_id == nil then
-		seed_id = RandomInt(1,999999999)
-	end
-	local npcBot = GetBot()
-	local randIndex = RandomInt(2,3)
-	local tableEdible = {"item_mushroom_pie_immediate","item_mushroom_kebab_immediate","item_mushroom_soup_immediate"}
-	if DotaTime() > 0 and next_purchase > 0 and GetEquipmentMaxNum(tableItemsToBuy) < next_purchase then
-		table.insert(tableItemsToBuy,tableEdible[randIndex])
-	end
-	next_purchase = ConsiderItemPurchase(tableItemsToBuy,seed_id)
+-- 先形成常规六格。复用格斗扫把与八辐法轮，牛逼跳倒数第二，三位一体最后。
+for _, route in pairs(routes) do
+    for _, id in ipairs({'item_horse_king_compressor', 'item_recipe_horse_king',
+        'item_wanmeitiaoyuezhuangzhi', 'item_gap_creator', 'item_recipe_trinity'}) do
+        route[#route + 1] = id
+    end
 end
 
-----------------------------------------------------------------------------------------------------
+local seed
+function ItemPurchaseThink()
+    local bot = GetBot()
+    if bot == nil or bot:IsIllusion() then return end
+    seed = seed or RandomInt(1,999999999)
+    if not bot.lilyPurchaseProfile then
+        local profile = Profile.GetProfile(bot)
+        local runner = bot:GetPlayerID() * 100 + bot:GetTeam()
+        if routes[profile] then
+            bot.lilyPurchaseProfile = profile
+        elseif GetNowEquipment(runner) > 1 and DotaTime() >= 0 then
+            bot.lilyPurchaseProfile = 'support'
+        end
+    end
+    ConsiderItemPurchase(routes[bot.lilyPurchaseProfile] or opening, seed)
+end

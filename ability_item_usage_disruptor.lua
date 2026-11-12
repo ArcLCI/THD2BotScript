@@ -1,3 +1,4 @@
+local MotionCast = require(GetScriptDirectory()..'/THDFuncLib/motion_cast_trace')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 local heroName = string.gsub(GetBot():GetUnitName(),"npc_dota_hero_","")
@@ -110,10 +111,17 @@ function AbilityUsageThink()
 		return
 	end
 
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityTojiko02") end; cast02Desire, cast02Location = ConsiderAbilityTojiko02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityTojiko02") end
+	local studyInput, studyKind
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityTojiko02") end; cast02Desire, cast02Location, studyInput, studyKind = ConsiderAbilityTojiko02(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast02Desire", "ConsiderAbilityTojiko02") end
 	if ( cast02Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_disruptor.lua:AbilityUsageThink:100", "Action_UseAbilityOnLocation", cast02Location, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast02Desire", nil) end) end
+		-- 已确定原有落点；只保存对照样本，发单仍使用原策略选出的坐标。
+		local ok, study = pcall(MotionCast.DelayedSnapshot, npcBot, ability02, cast02Location, studyInput, studyKind)
+		local stamp = MotionCast.ENABLED and {start_game_time=GameTime(),start_time=DotaTime()} or nil
+		npcBot:Action_UseAbilityOnLocation( ability02, cast02Location )
+		if stamp then stamp.return_game_time,stamp.return_time=GameTime(),DotaTime() end
+		if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability02, "ability_item_usage_disruptor.lua:AbilityUsageThink:100", "Action_UseAbilityOnLocation", cast02Location, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast02Desire", nil) end) end
+		pcall(MotionCast.Order,npcBot,ability02,cast02Location,ok and study or nil,'tojiko02',0,stamp)
 		cachedCast02Location = cast02Location
 		return
 	end
@@ -126,11 +134,17 @@ function AbilityUsageThink()
 		return
 	end
 
-	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityTojiko04") end; cast04Desire, cast04Location = ConsiderAbilityTojiko04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityTojiko04") end
+	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.ClearBranch, "ConsiderAbilityTojiko04") end; cast04Desire, cast04Location, studyInput, studyKind = ConsiderAbilityTojiko04(); if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Bind, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast04Desire", "ConsiderAbilityTojiko04") end
 
 	if ( cast04Desire > 0 )
 	then
-		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location ); if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_disruptor.lua:AbilityUsageThink:117", "Action_UseAbilityOnLocation", cast04Location, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast04Desire", nil) end) end
+		-- 已确定原有落点；只保存对照样本，发单仍使用原策略选出的坐标。
+		local ok, study = pcall(MotionCast.DelayedSnapshot, npcBot, ability04, cast04Location, studyInput, studyKind)
+		local stamp = MotionCast.ENABLED and {start_game_time=GameTime(),start_time=DotaTime()} or nil
+		npcBot:Action_UseAbilityOnLocation( ability04, cast04Location )
+		if stamp then stamp.return_game_time,stamp.return_time=GameTime(),DotaTime() end
+		if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, ability04, "ability_item_usage_disruptor.lua:AbilityUsageThink:117", "Action_UseAbilityOnLocation", cast04Location, "ability_item_usage_disruptor.lua:AbilityUsageThink:cast04Desire", nil) end) end
+		pcall(MotionCast.Order,npcBot,ability04,cast04Location,ok and study or nil,'tojiko04',0,stamp)
 		return
 	end
 
@@ -256,14 +270,14 @@ function ConsiderAbilityTojiko02()
 
 	if #tableNearbyEnemyHeroes > 1 then
 		if ( locationAoE.count > 0 ) then
-			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:235") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:235") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc, locationAoE, 'aoe'
 		end
 	elseif #tableNearbyEnemyHeroes > 0 then
 		if CanCastTojiko02OnTarget(tableNearbyEnemyHeroes[1]) then
 			if tableNearbyEnemyHeroes[1]:GetMovementDirectionStability() >= 0.75 then
-				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:240") end; return BOT_ACTION_DESIRE_HIGH, tableNearbyEnemyHeroes[1]:GetExtrapolatedLocation(nTime)
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:240") end; return BOT_ACTION_DESIRE_HIGH, tableNearbyEnemyHeroes[1]:GetExtrapolatedLocation(nTime), tableNearbyEnemyHeroes[1], 'native_single'
 			else
-				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:242") end; return BOT_ACTION_DESIRE_HIGH, tableNearbyEnemyHeroes[1]:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:242") end; return BOT_ACTION_DESIRE_HIGH, tableNearbyEnemyHeroes[1]:GetLocation(), tableNearbyEnemyHeroes[1], 'current_single'
 			end
 		end
 	end
@@ -271,7 +285,7 @@ function ConsiderAbilityTojiko02()
 		for _, npcEnemy in pairs(tableAllMapEnemyHeroes) do
 			if CountEnemyHeroCandidatesAtLocation(npcBot, cachedCast02Location, nRadius-50, nTime, {target = npcEnemy}) > 0
 			and CanCastTojiko02OnTarget(npcEnemy) then
-				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:250") end; return BOT_ACTION_DESIRE_HIGH, npcBot:GetLocation()
+				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko02", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko02:250") end; return BOT_ACTION_DESIRE_HIGH, npcBot:GetLocation(), npcEnemy, 'residual_setup'
 			end
 		end
 	end
@@ -350,7 +364,7 @@ function ConsiderAbilityTojiko04()
 	local tableAllMapEnemyHeroes = CachedGetNearbyHeroes( npcBot, nCastRange, true, BOT_MODE_NONE )
 	local locationAoELowHP = FindEnemyHeroAoELocation( npcBot, 4, npcBot:GetLocation(), nCastRange, nRadius, nTime, nDamage*0.7 , {filter = CanCastTojiko04OnTarget})
 	if ( locationAoELowHP.count > 1 ) then
-		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:329") end; return BOT_ACTION_DESIRE_HIGH, locationAoELowHP.targetloc
+		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:329") end; return BOT_ACTION_DESIRE_HIGH, locationAoELowHP.targetloc, locationAoELowHP, 'aoe'
 	end
 	if (npcBot:GetActiveMode() == BOT_MODE_ATTACK or IsRetreating(npcBot, 'ability_thdots_tojiko04'))
 	then
@@ -361,7 +375,7 @@ function ConsiderAbilityTojiko04()
 				if ( CanCastTojiko04OnTarget( npcEnemy ) and locationAoE.count >= 2
 					and CountEnemyHeroCandidatesAtLocation(npcBot, locationAoE.targetloc, nRadius, nTime, {target = npcEnemy}) > 0)
 				then
-					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:339") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc
+					if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:339") end; return BOT_ACTION_DESIRE_HIGH, locationAoE.targetloc, locationAoE, 'aoe'
 				end
 			end
 		end
@@ -378,9 +392,9 @@ function ConsiderAbilityTojiko04()
 				)
 				if incomingDamage ~= nil and defense.health < incomingDamage then
 					if npcEnemy:GetMovementDirectionStability() >= 0.75 then
-						if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:356") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(nTime)
+						if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:356") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetExtrapolatedLocation(nTime), npcEnemy, 'native_single'
 					else
-						if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:358") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation()
+						if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityTojiko04", "ability_item_usage_disruptor.lua:ConsiderAbilityTojiko04:358") end; return BOT_ACTION_DESIRE_HIGH, npcEnemy:GetLocation(), npcEnemy, 'current_single'
 					end
 				end
 			end

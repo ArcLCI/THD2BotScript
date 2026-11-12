@@ -2,6 +2,9 @@ local TeamStrategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/team_
 local Tasks = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
+local DefendExecution=require(GetScriptDirectory()..'/THDFuncLib/modes/defend/defend_execution')
+local BuildingDefense=require(GetScriptDirectory()..'/THDFuncLib/modes/defend/building_defense')
+local EvaluationBuild=require(GetScriptDirectory()..'/THDFuncLib/acceptance_build')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local J = require( GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Timer = require(GetScriptDirectory()..'/thd2_timer')
@@ -9,14 +12,16 @@ local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 
 
 local Defend = {}
+local objectiveHistory = {}
 local currentTime = DotaTime()
 local maxDesire = 0.98
 local DEFEND_DESIRE_CACHE_INTERVAL = 1.5
 local DEFEND_DESIRE_STAGGER_INTERVAL = 0.14
 local DEFEND_DEBUG_INTERVAL = 3.0
 local LANE_MODE_DEBUG = false -- 验证期间输出三路守塔欲望，确认后可关闭。
-local BASE_TOWER_DEFENSE_RADIUS = 600
-local ANCIENT_DEFENSE_RADIUS = 800
+-- 基地预警覆盖兵营后的接近段；仍按最近存活建筑归属，避免近身圈在攻击间隙丢压。
+local BASE_TOWER_DEFENSE_RADIUS = 1200
+local ANCIENT_DEFENSE_RADIUS = 1200
 local HIGH_GROUND_DEFENSE_RADIUS = 1200
 local DEFENSE_OBJECTIVE_CACHE_INTERVAL = 0.5
 local BASE_DEFENSE_SETTLED_RADIUS = 1000
@@ -36,6 +41,7 @@ local DEFEND_SUPPORT_RADIUS = 1200
 local DEFEND_CLOSE_SUPPORT_RADIUS = 900
 local DEFEND_CLOSE_THREAT_MARGIN = 300
 local DEFEND_SCREEN_MIN_HP = 0.55
+local DEFEND_HIT_HOLD_MIN_HP = 0.65
 local DEFEND_EXIT_DISTANCES = {450, 650}
 local DEFEND_EXIT_SIDE_OFFSETS = {0, -240, 240}
 local DEFEND_PRESSURE_MEMORY_SECONDS = 5.0
@@ -75,11 +81,29 @@ local function GetDefenseObjectives(team)
 		local function AddObjective(building, lane, kind, radius)
 			-- 塔防/无敌期间建筑仍然存活，不能因此把防线提前退到后方。
 			if Defend.IsValidBuildingTarget(building) then
+				-- 只采己方建筑的真实血量变化，供等待失效和响应需求使用；不把无观测当作零伤害。
+				local health=building:GetHealth()
+				local previous=objectiveHistory[building]
+				local lastLoss,rate=previous and previous.lastLoss,previous and previous.rate or 0
+				if previous and observedAt>previous.at and health<previous.health then
+					lastLoss,rate=observedAt,(previous.health-health)/(observedAt-previous.at)
+				elseif lastLoss and observedAt-lastLoss>2 then rate=0 end
+				local recent=lastLoss~=nil and observedAt-lastLoss<=2
+				objectiveHistory[building]={at=observedAt,health=health,lastLoss=lastLoss,rate=rate}
 				table.insert(objectives, {building = building, location = building:GetLocation(), lane = lane,
-					kind = kind, radius = radius, pressure = 0, heroPressure = 0, directPressure = 0, nearestEnemy = math.huge})
+					kind = kind, radius = radius, pressure = 0, heroPressure = 0, directPressure = 0, nearestEnemy = math.huge,
+					heroCount=0,heroLevels=0,creepPressure=0,units={},unitSet={},directVisibleCount=0,lossRate=rate,recentLoss=recent,
+					healthObserved=previous~=nil and observedAt-previous.at<=2,timeToFall=recent and rate>0 and health/rate or nil})
 			end
 		end
 		for _, lane in ipairs({LANE_TOP, LANE_MID, LANE_BOT}) do
+			-- 新建筑策略也覆盖外塔；V2关闭时保留原有高地/基地观察范围。
+			if ExecutionConfig.DefendEnabled(GetBot()) then
+				local first=({[LANE_TOP]=TOWER_TOP_1,[LANE_MID]=TOWER_MID_1,[LANE_BOT]=TOWER_BOT_1})[lane]
+				local second=({[LANE_TOP]=TOWER_TOP_2,[LANE_MID]=TOWER_MID_2,[LANE_BOT]=TOWER_BOT_2})[lane]
+				AddObjective(GetTower(team,first),lane,'outer_tower',HIGH_GROUND_DEFENSE_RADIUS)
+				AddObjective(GetTower(team,second),lane,'outer_tower',HIGH_GROUND_DEFENSE_RADIUS)
+			end
 			local ids = LANE_HIGH_GROUND_BUILDINGS[lane]
 			local tower = GetTower(team, ids.tower)
 			if Defend.IsValidBuildingTarget(tower) then
@@ -93,10 +117,10 @@ local function GetDefenseObjectives(team)
 		AddObjective(GetTower(team, TOWER_BASE_2), nil, 'base_tower', BASE_TOWER_DEFENSE_RADIUS)
 		AddObjective(GetAncient(team), nil, 'ancient', ANCIENT_DEFENSE_RADIUS)
 
-		local function ObserveEnemy(location, pressure, isHero, attackTarget, attackRange, playerId, seenAge)
+		local function ObserveEnemy(location, pressure, isHero, attackTarget, attackRange, playerId, seenAge, unit)
 			if isHero and playerId ~= nil and playerId >= 0 then
 				-- 同一次可见/公开最近位置观察供建筑压力与返防共用，不随 Bot 后退丢失敌情。
-				table.insert(heroes, {id = playerId, location = location, attackRange = attackRange, seenAt = observedAt - (seenAge or 0)})
+				table.insert(heroes, {id = playerId, location = location, attackRange = attackRange, seenAt = observedAt - (seenAge or 0),unit=unit})
 			end
 			local nearest, direct, nearestDistance = nil, nil, math.huge
 			for _, objective in ipairs(objectives) do
@@ -110,18 +134,32 @@ local function GetDefenseObjectives(team)
 			local objective = direct or nearest
 			if objective == nil then return end
 			objective.pressure = objective.pressure + pressure
-			if isHero then objective.heroPressure = objective.heroPressure + pressure end
+			if isHero then
+				objective.heroPressure = objective.heroPressure + pressure
+				objective.heroCount=objective.heroCount+1
+				objective.heroLevels=objective.heroLevels+math.max(1,(pressure-2)*3)
+			else objective.creepPressure=objective.creepPressure+pressure end
+			if unit then
+				objective.unitSet[unit]=true
+				-- 具体目标列表最多32个，当前拆建筑者/英雄优先；压力统计仍覆盖本次全部合法观察。
+				if direct then
+					table.insert(objective.units,1,unit)
+					objective.directVisibleCount=math.min(32,objective.directVisibleCount+1)
+				elseif isHero then table.insert(objective.units,objective.directVisibleCount+1,unit)
+				elseif #objective.units<32 then objective.units[#objective.units+1]=unit end
+				if #objective.units>32 then table.remove(objective.units) end
+			end
 			if direct ~= nil then objective.directPressure = objective.directPressure + pressure end
 			objective.nearestEnemy = math.min(objective.nearestEnemy, J.GetLocationToLocationDistance(location, objective.location))
 		end
 
 		local visibleHeroIds = {}
 		for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMIES)) do
-			if J.IsValid(enemy) then
+			if J.IsValid(enemy) and enemy:CanBeSeen() then
 				local isHero = enemy:IsHero()
 				if (isHero and not J.IsSuspiciousIllusion(enemy)) or enemy:IsCreep() then
 					local pressure = isHero and (enemy:GetLevel() / 3 + 2) or (enemy:IsAncientCreep() and 2 or 1)
-					ObserveEnemy(enemy:GetLocation(), pressure, isHero, enemy:GetAttackTarget(), enemy:GetAttackRange(), isHero and enemy:GetPlayerID() or nil, 0)
+					ObserveEnemy(enemy:GetLocation(), pressure, isHero, enemy:GetAttackTarget(), enemy:GetAttackRange(), isHero and enemy:GetPlayerID() or nil, 0, enemy)
 					if isHero then visibleHeroIds[enemy:GetPlayerID()] = true end
 				end
 			end
@@ -137,10 +175,15 @@ local function GetDefenseObjectives(team)
 			end
 		end
 
-		local result = {lanes = {}, basePressure = 0, baseHeroPressure = 0, heroes = heroes, towers = {}}
+		local result = {lanes = {}, basePressure = 0, baseHeroPressure = 0, heroes = heroes, towers = {},allies={},objectives={}}
+		for index=1,#GetTeamPlayers(team) do
+			local ally=GetTeamMember(index)
+			if ally and not ally:IsNull() and ally:IsAlive() then result.allies[#result.allies+1]=ally end
+		end
 		for _, objective in ipairs(objectives) do
+			if objective.pressure>0 or objective.recentLoss then result.objectives[#result.objectives+1]=objective end
 			-- 复用同一批存活建筑观察，兵营不能被当成提供火力掩护的防御塔。
-			if objective.kind == 'high_ground_tower' or objective.kind == 'base_tower' then table.insert(result.towers, objective) end
+			if objective.kind == 'high_ground_tower' or objective.kind == 'base_tower' or objective.kind=='outer_tower' then table.insert(result.towers, objective) end
 			if objective.pressure > 0 then
 				if objective.lane ~= nil then
 					if IsMoreThreatened(objective, result.lanes[objective.lane]) then result.lanes[objective.lane] = objective end
@@ -172,6 +215,7 @@ local function ShouldGlyphBuilding(building, hpThreshold)
 end
 
 function Defend.TryUseGlyph(bot)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return false end
 	-- 纯 Bot 队伍由一名存活 Bot 统一判断，避免同一帧重复使用塔防。
 	if bot == nil
 	or J.Utils.IsHumanPlayerInTeam(bot:GetTeam())
@@ -433,6 +477,16 @@ local function EvaluateDefendCover(bot, front, location, defense, handoff, allie
 	return GetDefendCoverAdmission(bot, front, defense, handoff)
 end
 
+local function IsDefendLocalCoverPoint(front, location)
+	if location == nil or front.coverIdeal == nil then return false end
+	local goal, fountain = front.objective.location, J.Utils.GetTeamFountainTpPoint()
+	local dx, dy, rx, ry = fountain.x - goal.x, fountain.y - goal.y, location.x - goal.x, location.y - goal.y
+	local length = math.sqrt(dx * dx + dy * dy)
+	return length >= 1 and (rx * dx + ry * dy) / length >= 150
+		and rx * rx + ry * ry <= 800 * 800
+		and J.GetLocationToLocationDistance(location, front.coverIdeal) <= DEFEND_COVER_ADJUST_RADIUS
+end
+
 local function UpdateDefendCover(bot, lane, front, defense, handoff)
 	local ideal = GetDefendCoverLocation(bot, front.objective.location, function(location)
 		return IsLocationVisible(location) and not IsDefendPointExposed(front.threats, location)
@@ -441,42 +495,42 @@ local function UpdateDefendCover(bot, lane, front, defense, handoff)
 	front.coverSource, front.localReason = 'preset', 'not_needed'
 	-- 所有近点候选共用一次友军观察，再按候选点复核支援，避免每个候选重新扩大单位扫描。
 	local allies = ideal ~= nil and J.GetAlliesNearLoc(ideal, DEFEND_SUPPORT_RADIUS + DEFEND_COVER_ADJUST_RADIUS) or {}
+	front.coverAllies = allies
 	local reason = EvaluateDefendCover(bot, front, ideal, defense, handoff, allies)
 	if ideal == nil or front.enemies == 0 then front.localCoverLoc, front.localAttempts, front.rallyAttempts = nil, 0, 0; return reason end
 	local now, task = DotaTime(), Tasks.Active(bot, 'defend_'..tostring(lane))
+	local taskLocation = task ~= nil and (task.missionLocation or task.location) or nil
 	if task ~= nil and task.objective == front.objective.building and task.snapshot.defendPhase == 'rally' then
-		local distance = GetUnitToLocationDistance(bot, task.location)
+		local distance = GetUnitToLocationDistance(bot, taskLocation)
 		local settled = distance <= DEFEND_RALLY_ARRIVAL_RADIUS and not IsDefendPointExposed(front.threats, bot:GetLocation(), DEFEND_RALLY_REACH_MARGIN)
 		if settled then front.rallyAttempts = 0
 		elseif distance <= DEFEND_COVER_ADJUST_RADIUS and now - task.progressAt >= DEFEND_LOCAL_STALL_SECONDS
 		and (front.rallyAttempts or 0) < 2 and not J.CanNotUseAction(bot) then
-			front.failedLocalLoc, front.failedLocalUntil = task.location, now + DEFEND_LOCAL_RETRY_SECONDS
+			front.failedLocalLoc, front.failedLocalUntil = taskLocation, now + DEFEND_LOCAL_RETRY_SECONDS
 			front.localBlocked, front.localReason, front.rallyAttempts = true, 'rally_no_progress', (front.rallyAttempts or 0) + 1
 		end
 	end
 	local stalled = task ~= nil and task.objective == front.objective.building and task.snapshot.defendPhase == 'cover'
-		and (GetUnitToLocationDistance(bot, task.location) > DEFEND_COVER_ARRIVAL_RADIUS or IsDefendPointExposed(front.threats, bot:GetLocation()))
-		and GetUnitToLocationDistance(bot, task.location) <= DEFEND_COVER_ADJUST_RADIUS
+		and (GetUnitToLocationDistance(bot, taskLocation) > DEFEND_COVER_ARRIVAL_RADIUS or IsDefendPointExposed(front.threats, bot:GetLocation()))
+		and GetUnitToLocationDistance(bot, taskLocation) <= DEFEND_COVER_ADJUST_RADIUS
 		and now - task.progressAt >= DEFEND_LOCAL_STALL_SECONDS and not J.CanNotUseAction(bot)
-	if stalled then front.failedLocalLoc, front.failedLocalUntil = task.location, now + DEFEND_LOCAL_RETRY_SECONDS end
+	if stalled then front.failedLocalLoc, front.failedLocalUntil = taskLocation, now + DEFEND_LOCAL_RETRY_SECONDS end
 	local function Failed(location)
 		return front.failedLocalLoc ~= nil and now < front.failedLocalUntil
 			and J.GetLocationToLocationDistance(location, front.failedLocalLoc) <= 40
 	end
 	local function Consider(location, source)
-		if location == nil or Failed(location) then return false end
-		local goal, fountain = front.objective.location, J.Utils.GetTeamFountainTpPoint()
-		local dx, dy, rx, ry = fountain.x - goal.x, fountain.y - goal.y, location.x - goal.x, location.y - goal.y
-		local length = math.sqrt(dx * dx + dy * dy)
-		if length < 1 or (rx * dx + ry * dy) / length < 150
-		or rx * rx + ry * ry > 800 * 800 or J.GetLocationToLocationDistance(location, ideal) > DEFEND_COVER_ADJUST_RADIUS then return false end
+		if not IsDefendLocalCoverPoint(front, location) or Failed(location) then return false end
 		front.localChecked = front.localChecked + 1
 		local candidate = {objective = front.objective, threats = front.threats, enemies = front.enemies}
 		local candidateReason = EvaluateDefendCover(bot, candidate, location, defense, handoff, allies)
 		if not candidate.coverSafe or not candidate.approachSafe or candidateReason ~= nil then return false end
 		for key, value in pairs(candidate) do front[key] = value end
-		front.localCoverLoc, front.coverSource = Vector(location.x, location.y, location.z), source
-		front.localReason = source == 'local_hold' and 'safe_actual_landing' or (source == 'retained' and 'safe_retained' or 'safe_local_reselect')
+		local shared = source == 'retained' and front.localCoverSource == 'koakuma_position'
+		front.localCoverLoc, front.coverSource = Vector(location.x, location.y, location.z), shared and 'koakuma_retained' or source
+		front.localCoverSource = shared and 'koakuma_position' or source
+		front.localReason = shared and 'shared_safe_cover' or (source == 'local_hold' and 'safe_actual_landing' or (source == 'retained' and 'safe_retained' or 'safe_local_reselect'))
+		if not shared and front.positionReason ~= nil then front.positionReason = 'hold_cover' end
 		if GetUnitToLocationDistance(bot, location) <= DEFEND_COVER_ARRIVAL_RADIUS and not candidate.coverAdjust then front.localAttempts = 0 end
 		return true
 	end
@@ -484,7 +538,10 @@ local function UpdateDefendCover(bot, lane, front, defense, handoff)
 	front.localCoverLoc = nil
 	if front.coverSafe and front.approachSafe and not stalled and not Failed(ideal) then
 		-- 已准入的预设点也保留为锚点，避免300/375/450备选的细小波动不断重启任务路段。
-		if reason == nil then front.localCoverLoc = Vector(ideal.x, ideal.y, ideal.z) end
+		if reason == nil then
+			front.localCoverLoc, front.localCoverSource = Vector(ideal.x, ideal.y, ideal.z), 'preset'
+			if front.positionReason ~= nil then front.positionReason = 'hold_cover' end
+		end
 		return reason
 	end
 	if GetUnitToLocationDistance(bot, ideal) > DEFEND_COVER_ADJUST_RADIUS then return reason end
@@ -716,7 +773,8 @@ local function GetDefendFront(bot, lane, defense)
 	if front.objective == nil or front.objective.building ~= objective.building or now - front.at > 1.0 then
 		-- 确认窗口重新计时，旧集结点交给新建筑的安全检查决定是否继承。
 		front.safeSince, front.confirmLoc = nil, nil
-		front.localCoverLoc, front.failedLocalLoc, front.localAttempts = nil, nil, 0
+		front.localCoverLoc, front.localCoverSource, front.failedLocalLoc, front.localAttempts = nil, nil, nil, 0
+		front.positionReason = nil
 		front.rallyAttempts = 0
 	end
 	front.objective, front.at, front.forceRefresh = objective, now, false
@@ -764,12 +822,32 @@ local function GetDefendFront(bot, lane, defense)
 	return front
 end
 
+local IsDefendMissionSettled
 local function GetDefendFrontMission(bot, front)
-	if front == nil or front.enemies == 0 or bot:IsIllusion() then return nil end
+	if front == nil then return nil end
+	front.hitGate = 'no_mission'
+	if front.enemies == 0 or bot:IsIllusion() then return nil end
 	local handoff = ObserveDefendHandoff(bot)
-	-- 仅给健康、未受追击且有安全行动点的防线任务保留权重；受击时沿用原有战斗/撤退判定。
-	if handoff.blocked or handoff.hp < 0.45 or handoff.recentDamage or handoff.pursuers > 0 then return nil end
+	front.hitGate = 'clear'
+	-- 生存撤退仍先行；近期受击只允许健康、无人追击时安全驻守或执行已核对的短后撤。
+	if handoff.blocked then front.hitGate = 'survival'; return nil end
+	if handoff.hp < 0.45 then front.hitGate = 'low_health'; return nil end
+	if handoff.pursuers > 0 then front.hitGate = 'pursuit'; return nil end
 	local function Select(location, phase)
+		if handoff.recentDamage then
+			front.hitGate = 'hit_unsafe'
+			if handoff.hp < DEFEND_HIT_HOLD_MIN_HP or (phase == 'cover' and not front.exitSafe) then return nil end
+			if IsDefendMissionSettled(bot, front, location, phase) then
+				front.hitGate = 'safe_hold'
+			else
+				-- 不用受击许可返身前压、长途返防或穿过其它敌人的威胁圈。
+				if not IsDefendLocalWithdrawal(bot, location, front) then return nil end
+				local margin = phase == 'rally' and DEFEND_RALLY_REACH_MARGIN or 0
+				if not IsDefendApproachSafe(bot, location, front.threats, margin, true)
+				or not IsDefendLocalSegmentPassable(bot, location) then return nil end
+				front.hitGate = 'safe_withdrawal'
+			end
+		end
 		-- 阶段、建筑或实际锚点改变是新路段，不能把旧点的最佳距离/停滞年龄带到新点。
 		if front.missionBuilding ~= front.objective.building or front.missionPhase ~= phase or front.missionLoc == nil
 		or J.GetLocationToLocationDistance(front.missionLoc, location) > 40 then
@@ -787,7 +865,7 @@ local function GetDefendFrontMission(bot, front)
 	return nil
 end
 
-local function IsDefendMissionSettled(bot, front, location, phase)
+IsDefendMissionSettled = function(bot, front, location, phase)
 	if front == nil or location == nil or (phase ~= 'cover' and phase ~= 'confirm' and phase ~= 'rally') then return false end
 	local radius = phase == 'rally' and DEFEND_RALLY_ARRIVAL_RADIUS or DEFEND_COVER_ARRIVAL_RADIUS
 	local current = bot:GetLocation()
@@ -797,7 +875,92 @@ local function IsDefendMissionSettled(bot, front, location, phase)
 	return (current.x - goal.x) * (fountain.x - goal.x) + (current.y - goal.y) * (fountain.y - goal.y) >= 0
 end
 
+-- 专用站位只读取仍有效的防线任务；候选复核与发单继续由守塔持有，避免另一个模式拉回/拉出锚点。
+function Defend.GetPositionMission(bot)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return nil end
+	if ExecutionConfig.DefendEnabled(bot) then return BuildingDefense.GetPositionMission(bot) end
+	if bot.THDDefendHandoff == nil or bot.THDDefendHandoff.fronts == nil then return nil end
+	local handoff, now = ObserveDefendHandoff(bot), DotaTime()
+	if handoff.blocked or handoff.fronts == nil then return nil end
+	local defense, best, bestDistance = GetDefenseObjectives(bot:GetTeam()), nil, math.huge
+	local modes = {[LANE_TOP] = BOT_MODE_DEFEND_TOWER_TOP, [LANE_MID] = BOT_MODE_DEFEND_TOWER_MID, [LANE_BOT] = BOT_MODE_DEFEND_TOWER_BOT}
+	for _, lane in ipairs({LANE_TOP, LANE_MID, LANE_BOT}) do
+		local front = handoff.fronts[lane]
+		local selected = GetSelectedDefenseObjective(defense, lane)
+		if front ~= nil and now - front.at <= DEFENSE_OBJECTIVE_CACHE_INTERVAL + DEFEND_HANDOFF_SCAN_INTERVAL
+		and Defend.IsValidBuildingTarget(front.objective.building)
+		and (selected == nil or selected.building == front.objective.building) then
+			local location, phase, key = GetDefendFrontMission(bot, front)
+			if location ~= nil then
+				if phase ~= 'cover' then front.positionReason = 'hold_'..phase
+				elseif front.positionReason ~= 'shared_cover' and front.positionReason ~= 'point_rejected' then front.positionReason = 'hold_cover' end
+				local mission = {lane = lane, building = front.objective.building, location = location, phase = phase, key = key}
+				if bot:GetActiveMode() == modes[lane] then return mission end
+				local distance = GetUnitToLocationDistance(bot, location)
+				if distance < bestDistance then best, bestDistance = mission, distance end
+			end
+		end
+	end
+	return best
+end
+
+function Defend.TryPositionCover(bot, mission, location)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return false end
+	if ExecutionConfig.DefendEnabled(bot) then return BuildingDefense.TryPositionCover(bot,mission,location) end
+	local current = Defend.GetPositionMission(bot)
+	if current == nil or current.lane ~= mission.lane or current.building ~= mission.building
+	or current.key ~= mission.key or current.phase ~= 'cover' then return false end
+	local front, handoff = bot.THDDefendHandoff.fronts[current.lane], ObserveDefendHandoff(bot)
+	front.positionReason = 'hold_cover'
+	-- 已到位后才接收一次短步，行进途中不追着建议改点；受击时继续沿用安全驻守/后撤许可。
+	if Actions.Protected(bot) or J.CanNotUseAction(bot) or handoff.recentDamage
+	or not IsDefendMissionSettled(bot, front, current.location, 'cover') or front.coverAdjust
+	or (front.localAttempts or 0) >= 2 or location == nil or GetUnitToLocationDistance(bot, location) > 250
+	or not IsDefendLocalCoverPoint(front, location) then return false end
+	if front.failedLocalLoc ~= nil and DotaTime() < front.failedLocalUntil
+	and J.GetLocationToLocationDistance(location, front.failedLocalLoc) <= 40 then return false end
+	local candidate = {objective = front.objective, threats = front.threats, enemies = front.enemies}
+	local reason = EvaluateDefendCover(bot, candidate, location, GetDefenseObjectives(bot:GetTeam()), handoff, front.coverAllies or {})
+	if reason ~= nil or not candidate.coverSafe or not candidate.approachSafe or not candidate.exitSafe then
+		front.positionReason = 'point_rejected'; return false
+	end
+	for key, value in pairs(candidate) do front[key] = value end
+	front.localCoverLoc, front.localCoverSource = Vector(location.x, location.y, location.z), 'koakuma_position'
+	front.coverSource, front.localReason, front.positionReason = 'koakuma_position', 'shared_safe_cover', 'shared_cover'
+	front.localAttempts = (front.localAttempts or 0) + 1
+	return true
+end
+
+local function ReleaseDefendTask(bot,lane,reason,terminate)
+	if ExecutionConfig.DefendEnabled(bot) then DefendExecution.End(bot,lane,reason,terminate)
+	else Tasks.Release(bot,'defend_'..tostring(lane),({objective_changed='defend_objective_changed',building_lost='defend_building_lost'})[reason] or reason) end
+end
+
+-- 仅候选守塔携带执行凭据；路径选择和英雄动作入口继续沿用既有实现。
+local function DefendMove(bot,lane,actionName,location,interval,tolerance,kind)
+	local enabled=ExecutionConfig.DefendEnabled(bot)
+	local credential=enabled and DefendExecution.Prepare(bot,lane,'move',nil,location,kind or 'move',tolerance) or nil
+	if enabled and not credential then return false end
+	local before=Tasks.Capture(bot)
+	local accepted
+	if kind=='direct' then accepted=Actions.Move(bot,location,tolerance,'direct',false,credential and credential.owner,credential)
+	elseif kind=='attack_move' then accepted=J.ActionAttackMove(bot,actionName,location,interval,tolerance,credential)
+	else accepted=J.ActionMoveToLocation(bot,actionName,location,interval,tolerance,nil,nil,credential) end
+	if enabled then DefendExecution.Report(bot,lane,before,actionName,accepted) end
+	return accepted,(bot.THD_ActionSequence or 0)>before
+end
+local function DefendAttack(bot,lane,actionName,target,once,interval)
+	local enabled=ExecutionConfig.DefendEnabled(bot)
+	local credential=enabled and DefendExecution.Prepare(bot,lane,'attack',target,nil,nil,120) or nil
+	if enabled and not credential then return false end
+	local before=Tasks.Capture(bot)
+	local accepted=J.ActionAttackUnit(bot,actionName,target,once,interval,credential)
+	if enabled then DefendExecution.Report(bot,lane,before,actionName,accepted) end
+	return accepted
+end
+
 local function CheckDefendTask(bot, lane, front)
+	if ExecutionConfig.DefendEnabled(bot) then return DefendExecution.Check(bot,lane) end
 	local task = Tasks.Active(bot, 'defend_'..tostring(lane))
 	if task ~= nil and front ~= nil and task.objective == front.objective.building and task.snapshot.defendPhase ~= nil then
 		-- 到位日志、攻击准入和任务进展使用同一实际落脚检查；不安全时不能靠半径刷新进展。
@@ -809,9 +972,13 @@ local function CheckDefendTask(bot, lane, front)
 end
 
 local function MoveDefendMission(bot, lane, front, location, phase)
+	if ExecutionConfig.DefendEnabled(bot) and IsDefendMissionSettled(bot,front,location,phase)
+	and not (phase=='confirm' and front.confirmKind=='adjust') then
+		return DefendExecution.Wait(bot,lane,location,phase..'_settled')
+	end
 	if GetUnitToLocationDistance(bot, location) > DEFEND_COVER_ADJUST_RADIUS then
 		front.moveKind, front.moveReason, front.moveIssued = 'path', 'approach', nil
-		return J.ActionMoveToLocation(bot, 'defend_'..phase..'_'..tostring(lane), location, 0.5, 40)
+		return DefendMove(bot,lane,'defend_'..phase..'_'..tostring(lane),location,0.5,40)
 	end
 	local margin = phase == 'rally' and DEFEND_RALLY_REACH_MARGIN or 0
 	local safe, reason = IsDefendApproachSafe(bot, location, front.threats, margin, IsDefendLocalWithdrawal(bot, location, front))
@@ -819,10 +986,11 @@ local function MoveDefendMission(bot, lane, front, location, phase)
 	if not safe then
 		front.moveKind, front.moveReason, front.moveIssued = 'blocked', reason, false
 		front.failedLocalLoc, front.failedLocalUntil, front.forceRefresh = location, DotaTime() + DEFEND_LOCAL_RETRY_SECONDS, true
+		if ExecutionConfig.DefendEnabled(bot) then DefendExecution.Report(bot,lane,Tasks.Capture(bot),reason,false) end
 		return false
 	end
 	-- 已校验的短段绕过机器人寻路落点修正；仍走既有动作仲裁，施法/物品保护可拒绝本次移动。
-	local accepted, issued = Actions.Move(bot, location, 24, 'direct')
+	local accepted, issued = DefendMove(bot,lane,'defend_local_'..phase,location,0.5,24,'direct')
 	front.moveKind, front.moveReason, front.moveIssued = 'direct', accepted and (issued and 'submitted' or 'reused') or 'action_protected', issued
 	return accepted
 end
@@ -864,10 +1032,11 @@ local function TraceDefendHandoff(bot, lane, score, reason, event, actionLoc, ac
 		front ~= nil and front.rallySource or 'none', front ~= nil and front.rallyApproach or 'none',
 		front ~= nil and front.coverGate or 'none', front ~= nil and front.confirmKind or 'none',
 		front ~= nil and front.coverSource or 'none', front ~= nil and front.moveKind or 'none',
+		front ~= nil and front.hitGate or 'none', front ~= nil and front.positionReason or 'none',
 		taskPhase, log.reason or 'none', log.action or 'none'}, ':')
 	if signature ~= log.observedSignature then log.changes = log.changes + 1; log.observedSignature = signature end
 	if now - (handoff.logAt or -90) < DEFEND_HANDOFF_LOG_MIN_INTERVAL
-	or (signature == log.signature and now - log.at < DEFEND_HANDOFF_LOG_INTERVAL) then return end
+	or (signature == log.signature and now - log.at < (string.find(EvaluationBuild.BUILD_ID or '', '^THD%-EVAL%-') and 1 or DEFEND_HANDOFF_LOG_INTERVAL)) then return end
 	local position, action = bot:GetLocation(), log.actionLoc
 	print(string.format('[BOT][DefendHandoff] time=%.3f pid=%s lane=%s event=%s mode=%s desire=%.3f score=%.3f reason=%s building=%s objective=%s pressure=%.1f base_pressure=%.1f goal_x=%.0f goal_y=%.0f bot_x=%.0f bot_y=%.0f hp=%.0f max_hp=%.0f recent_damage=%s pursuers=%d allies=%d enemies=%d rejoin=%s safe_age=%.2f order=%s order_x=%.0f order_y=%.0f order_age=%.2f order_accepted=%s release=%s release_age=%.2f changes=%d',
 		now, tostring(bot:GetPlayerID()), GetLaneName(lane), event or 'candidate', tostring(handoff.mode), handoff.modeDesire,
@@ -909,8 +1078,13 @@ local function TraceDefendHandoff(bot, lane, score, reason, event, actionLoc, ac
 			front ~= nil and front.localChecked or 0, front ~= nil and front.localAttempts or 0, front ~= nil and front.rallyAttempts or 0,
 			front ~= nil and front.coverIdeal ~= nil and front.coverIdeal.x or 0, front ~= nil and front.coverIdeal ~= nil and front.coverIdeal.y or 0,
 			front ~= nil and front.moveKind or 'none', front ~= nil and front.moveReason or 'none', tostring(front ~= nil and front.moveIssued),
-			tostring(front ~= nil and task ~= nil and task.objective == front.objective.building and IsDefendMissionSettled(bot, front, task.location, taskPhase)),
-			task ~= nil and task.progressAt ~= nil and now - task.progressAt or -1, front ~= nil and front.missionGeneration or 0))
+			tostring(front ~= nil and task ~= nil and task.objective == front.objective.building and IsDefendMissionSettled(bot, front, task.missionLocation or task.location, taskPhase)),
+			task ~= nil and task.progressAt ~= nil and now - task.progressAt or -1, front ~= nil and front.missionGeneration or 0)
+		..string.format(' hit_gate=%s position_coord=%s', front ~= nil and front.hitGate or 'none',
+			front ~= nil and front.positionReason or 'none')
+		..string.format(' schema=1 run_id=%s team=%d actor=%s task_key=%s execution_generation=%s',
+			EvaluationBuild.RUN_ID, bot:GetTeam(), tostring(bot):gsub('%s','_'),
+			tostring(task and task.key or 'unknown'):gsub('%s','_'), tostring(task and (task.generation or task.executionGeneration) or 'unknown')))
 	handoff.logAt, log.at, log.signature, log.changes = now, now, signature, 0
 end
 
@@ -952,6 +1126,7 @@ local function DebugDefendDesire(bot, lane, desire, state)
 end
 
 function Defend.ShouldYieldToRetreat(bot)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return false, 'custom_defense_disabled' end
 	local state = ObserveDefendHandoff(bot)
 	return state.blocked, state.reason
 end
@@ -964,15 +1139,23 @@ local function ComputeModeDesire(bot, lane)
 end
 
 local function TaskName(lane) return 'defend_'..tostring(lane) end
+function Defend.AllowSupplementalResponse(bot,target)
+	-- 总开关关闭时不额外观察世界，也不影响原有游走；仅V2具体建筑任务使用补位门槛。
+	if not ExecutionConfig.DefendEnabled(bot) then return true,'custom_defense_disabled' end
+	return BuildingDefense.AllowSupport(bot,target,GetDefenseObjectives(bot:GetTeam()))
+end
 function Defend.GetDefendDesire(bot,lane)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return 0 end
 	local name=TaskName(lane)
+	if ExecutionConfig.DefendEnabled(bot) then DefendExecution.Observe(bot,lane) end
 	Defend.TryUseGlyph(bot)
 	local defense=GetDefenseObjectives(bot:GetTeam())
+	if ExecutionConfig.DefendEnabled(bot) then return BuildingDefense.GetDesire(bot,lane,defense) end
 	local front=GetDefendFront(bot,lane,defense)
 	-- 生存与返防确认先于缓存、进展加分，三路不能绕过同一次撤退交接。
 	local yield, reason=Defend.ShouldYieldToRetreat(bot)
 	if yield then
-		Tasks.Release(bot,name,reason)
+		ReleaseDefendTask(bot,lane,ExecutionConfig.DefendEnabled(bot) and 'serious_danger' or reason,true)
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire',bot,lane),nil)
 		CandidateDebug.Note(reason)
 		TraceDefendHandoff(bot,lane,0,reason,'safety_yield')
@@ -980,7 +1163,7 @@ function Defend.GetDefendDesire(bot,lane)
 	end
 	local missionLoc,missionPhase,missionKey=GetDefendFrontMission(bot,front)
 	if front~=nil and front.blocked and missionPhase~='rally' and missionPhase~='confirm' then
-		Tasks.Release(bot,name,front.reason)
+		ReleaseDefendTask(bot,lane,front.reason,true)
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire',bot,lane),nil)
 		CandidateDebug.Note(front.reason)
 		TraceDefendHandoff(bot,lane,0,front.reason,'front_yield')
@@ -998,11 +1181,11 @@ function Defend.GetDefendDesire(bot,lane)
 	local active=Tasks.Active(bot,name)
 	if active~=nil and ((expected~=nil and active.objective~=expected.building)
 	or (expected==nil and (active.reason=='high_ground_tower' or active.reason=='barracks'))) then
-		Tasks.Release(bot,name,'defend_objective_changed')
+		ReleaseDefendTask(bot,lane,'objective_changed',true)
 		active=nil
 	end
 	-- 阶段切换由 Commit 接收新点位，不能先拿旧驻守点把合法集结判成停滞。
-	if active~=nil and active.snapshot.defendPhase==missionPhase and active.key==missionKey and not CheckDefendTask(bot,lane,front) then
+	if active~=nil and active.snapshot.defendPhase==missionPhase and (active.frontKey or active.key)==missionKey and not CheckDefendTask(bot,lane,front) then
 		TraceDefendHandoff(bot,lane,0,'task_invalid_or_stalled','task_release')
 		return 0
 	end
@@ -1014,14 +1197,14 @@ function Defend.GetDefendDesire(bot,lane)
 		score=math.max(score,holdDesire)
 	end
 	if score<=0 then
-		Tasks.Release(bot,name,'score_or_safety')
+		ReleaseDefendTask(bot,lane,'score_or_safety',false)
 		TraceDefendHandoff(bot,lane,0,laneState.handoffReason,'score_release')
 		return 0
 	end
-	local objective=laneState.defendBuilding
+	local objective=laneState.defendBuilding or (ExecutionConfig.DefendEnabled(bot) and laneState.defendTaskBuilding or nil)
 	local snapshot={}
 	-- 原生建筑句柄放在任务顶层，避免快照复制把句柄当作普通 Lua 表展开。
-	for key,value in pairs(laneState) do if key~='defendBuilding' then snapshot[key]=value end end
+	for key,value in pairs(laneState) do if key~='defendBuilding' and key~='defendTaskBuilding' then snapshot[key]=value end end
 	local taskLoc=snapshot.defendActionLoc or snapshot.defendLoc
 	if active and bot:GetActiveMode()==defendMode then
 		local valueTask={key=name,objective=objective,location=taskLoc}
@@ -1032,14 +1215,21 @@ function Defend.GetDefendDesire(bot,lane)
 	local arrivalRadius=missionPhase=='rally' and DEFEND_RALLY_ARRIVAL_RADIUS or (missionPhase~=nil and DEFEND_COVER_ARRIVAL_RADIUS or 1000)
 	-- 任务和动作共用实际到位判定；新路段先由Commit交接，不能用旧点的停滞清空有效防守权重。
 	if missionPhase~=nil and not IsDefendMissionSettled(bot,front,taskLoc,missionPhase) then arrivalRadius=-1 end
-	local offered=Tasks.Offer(bot,name,score,{key=missionKey,lane=lane,objective=objective,location=taskLoc,
+	local offerTask={key=missionKey,frontKey=missionKey,lane=lane,objective=objective,location=taskLoc,
 		reason=snapshot.defendReason or 'lane_defense',
-		snapshot=snapshot,arrivalRadius=arrivalRadius,stallSeconds=8})
+		snapshot=snapshot,arrivalRadius=arrivalRadius,stallSeconds=8}
+	local offered
+	if ExecutionConfig.DefendEnabled(bot) then offered=DefendExecution.Offer(bot,lane,score,offerTask)
+	else offered=Tasks.Offer(bot,name,score,offerTask) end
 	TraceDefendHandoff(bot,lane,offered,offered>0 and laneState.handoffReason or 'task_unavailable','candidate')
 	return offered
 end
 function Defend.OnStart(bot,lane)
-	local task=Tasks.Start(bot,TaskName(lane))
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return end
+	if ExecutionConfig.DefendEnabled(bot) then BuildingDefense.OnStart(bot,lane);return end
+	local task
+	if ExecutionConfig.DefendEnabled(bot) then task=DefendExecution.Commit(bot,lane)
+	else task=Tasks.Start(bot,TaskName(lane)) end
 	if task~=nil then
 		bot.laneToDefend=lane
 		TraceDefendHandoff(bot,lane,nil,nil,'mode_start')
@@ -1047,6 +1237,7 @@ function Defend.OnStart(bot,lane)
 end
 
 function Defend.ComputeDefendDesire(bot, lane)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return 0 end
 	if bot:IsIllusion() then return DefendScore(GetLaneState(bot,lane),'illusion',BOT_MODE_DESIRE_NONE) end
 	if bot.DefendLaneDesire == nil then bot.DefendLaneDesire = {0, 0, 0} end
 	local state = GetLaneState(bot, lane)
@@ -1083,6 +1274,7 @@ function Defend.ComputeDefendDesire(bot, lane)
 end
 
 function Defend.GetDefendDesireHelper(bot, lane, state)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return 0 end
 
 	local nSearchRange = 2500
 	local team = bot:GetTeam()
@@ -1180,6 +1372,8 @@ function Defend.GetDefendDesireHelper(bot, lane, state)
 			and RemapValClamped(J.GetHP(furthestBuilding), 0.25, 1, 1.5, 2)
 			or (defenseObjective.kind == 'barracks' and 2.5 or 3)
 	end
+	-- 普通守线复用本分支已选中的建筑，只补全任务身份，不改变选点与欲望。
+	if ExecutionConfig.DefendEnabled(bot) then state.defendTaskBuilding=furthestBuilding end
 
 	-- 如果防御塔快没了，则不防守
 	if J.CanBeAttacked(furthestBuilding) and furthestBuilding ~= GetAncient(team)
@@ -1268,17 +1462,22 @@ function Defend.GetDefendDesireHelper(bot, lane, state)
 end
 
 function Defend.DefendThink(bot, lane)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return end
 	if not Timer.ShouldRunBotTask(bot, 'defend_think_'..tostring(lane), 0.25, 0.03) then return end
+	if ExecutionConfig.DefendEnabled(bot) then BuildingDefense.Think(bot,lane);return end
 	-- 施法前摇、持续施法、物品确认及既有逃生动作先完成，交接不清动作队列。
 	if J.CanNotUseAction(bot) then
 		-- 保留任务框架对受保护施法的进展刷新，避免长施法结束后被误判为停滞。
-		if Tasks.Active(bot,TaskName(lane)) ~= nil then Tasks.Check(bot,TaskName(lane),true) end
+		if ExecutionConfig.DefendEnabled(bot) then
+			DefendExecution.Observe(bot,lane)
+			DefendExecution.Report(bot,lane,Tasks.Capture(bot),'action_unavailable')
+		elseif Tasks.Active(bot,TaskName(lane)) ~= nil then Tasks.Check(bot,TaskName(lane),true) end
 		TraceDefendHandoff(bot,lane,nil,nil,'action_protected')
 		return
 	end
 	local yield, reason=Defend.ShouldYieldToRetreat(bot)
 	if yield then
-		Tasks.Release(bot,TaskName(lane),reason)
+		ReleaseDefendTask(bot,lane,ExecutionConfig.DefendEnabled(bot) and 'serious_danger' or reason,true)
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire',bot,lane),nil)
 		TraceDefendHandoff(bot,lane,0,reason,'safety_yield')
 		return
@@ -1287,7 +1486,7 @@ function Defend.DefendThink(bot, lane)
 	local front=GetDefendFront(bot,lane,defense)
 	local missionLoc,missionPhase,missionKey=GetDefendFrontMission(bot,front)
 	if front~=nil and front.blocked and missionPhase~='rally' and missionPhase~='confirm' then
-		Tasks.Release(bot,TaskName(lane),front.reason)
+		ReleaseDefendTask(bot,lane,front.reason,true)
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire',bot,lane),nil)
 		TraceDefendHandoff(bot,lane,0,front.reason,'front_yield')
 		return
@@ -1295,10 +1494,13 @@ function Defend.DefendThink(bot, lane)
 	if missionKey~=nil then
 		local candidate=Tasks.Candidate(bot,TaskName(lane))
 		-- 观察在评分和Think之间换点时，也先生成同一路段快照再Commit，不拿旧点继续走或判停滞。
-		if candidate==nil or candidate.key~=missionKey then Defend.GetDefendDesire(bot,lane) end
+		if candidate==nil or (candidate.frontKey or candidate.key)~=missionKey then Defend.GetDefendDesire(bot,lane) end
 	end
-	local task=Tasks.Commit(bot,TaskName(lane))
-	if not CheckDefendTask(bot,lane,front) then
+	local task
+	if ExecutionConfig.DefendEnabled(bot) then task=DefendExecution.Commit(bot,lane)
+	else task=Tasks.Commit(bot,TaskName(lane)) end
+	task=CheckDefendTask(bot,lane,front)
+	if not task then
 		TraceDefendHandoff(bot,lane,0,'task_invalid_or_stalled','task_release')
 		return
 	end
@@ -1310,11 +1512,12 @@ function Defend.DefendThink(bot, lane)
 		or not isBaseDefenseEmergency
 		or GetUnitToLocationDistance(bot, baseObjective.location) <= BASE_DEFENSE_SETTLED_RADIUS
 		then
+			if ExecutionConfig.DefendEnabled(bot) then DefendExecution.End(bot,lane,'serious_danger',true) end
 			return
 		end
 
 		local moveLoc = J.GetStableFormationLocation(bot, 'defend_retreat_to_base_'..tostring(lane), baseObjective.location, 300, 10.0)
-		local accepted = J.ActionMoveToLocation(bot, 'defend_retreat_to_base', moveLoc, 0.4, 260)
+		local accepted = DefendMove(bot,lane,'defend_retreat_to_base',moveLoc,0.4,260)
 		TraceDefendHandoff(bot,lane,nil,nil,'base_return',moveLoc,accepted)
 		return
 	end
@@ -1324,7 +1527,7 @@ function Defend.DefendThink(bot, lane)
 		-- 建筑被拆后丢弃旧点位，下一次欲望计算按剩余建筑重新选点。
 		Timer.Set('DefendObjectives-'..tostring(bot:GetTeam()), nil)
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire', bot, lane), nil)
-		Tasks.Release(bot, TaskName(lane), 'defend_building_lost')
+		ReleaseDefendTask(bot,lane,'building_lost',true)
 		TraceDefendHandoff(bot,lane,0,'defend_building_lost','building_lost')
 		return
 	end
@@ -1333,7 +1536,7 @@ function Defend.DefendThink(bot, lane)
 	or (expected==nil and (state.defendReason=='high_ground_tower' or state.defendReason=='barracks')) then
 		-- 最新观察和任务快照必须指向同一建筑，不能带着旧四塔点位执行新的兵营任务。
 		Timer.Set(Timer.GetBotLaneKey('DefendDesire',bot,lane),nil)
-		Tasks.Release(bot,TaskName(lane),'defend_objective_changed')
+		ReleaseDefendTask(bot,lane,'objective_changed',true)
 		TraceDefendHandoff(bot,lane,0,'defend_objective_changed','task_release')
 		return
 	end
@@ -1372,7 +1575,7 @@ function Defend.DefendThink(bot, lane)
 			end
 		end
 		if target ~= nil then
-			local accepted=J.ActionAttackUnit(bot,'defend_cover_attack',target,true,0.35)
+			local accepted=DefendAttack(bot,lane,'defend_cover_attack',target,true,0.35)
 			TraceDefendHandoff(bot,lane,nil,nil,'cover_attack',target:GetLocation(),accepted)
 		else
 			local accepted=MoveDefendMission(bot,lane,front,coverLoc,'cover')
@@ -1384,13 +1587,13 @@ function Defend.DefendThink(bot, lane)
 	if J.IsValidHero(nEnemyHeroes_real[1]) and J.IsInRange(bot, nEnemyHeroes_real[1], nAttackSearchRange)
 	then
 		local target = J.GetStickyTarget(bot, 'defend_real_enemy_'..tostring(lane), nEnemyHeroes_real[1], 1.2, nAttackSearchRange + 250)
-		local accepted = J.ActionAttackUnit(bot, 'defend_attack_real_enemy', target, true, 0.35)
+		local accepted = DefendAttack(bot,lane,'defend_attack_real_enemy',target,true,0.35)
 		TraceDefendHandoff(bot,lane,nil,nil,'attack_real_enemy',target ~= nil and target:GetLocation() or nil,accepted)
 		return
 	elseif J.IsValidHero(nEnemyHeroes[1]) and J.IsInRange(bot, nEnemyHeroes[1], nAttackSearchRange)
 	then
 		local target = J.GetStickyTarget(bot, 'defend_near_enemy_'..tostring(lane), nEnemyHeroes[1], 1.2, nAttackSearchRange + 250)
-		local accepted = J.ActionAttackUnit(bot, 'defend_attack_near_enemy', target, true, 0.35)
+		local accepted = DefendAttack(bot,lane,'defend_attack_near_enemy',target,true,0.35)
 		TraceDefendHandoff(bot,lane,nil,nil,'attack_near_enemy',target ~= nil and target:GetLocation() or nil,accepted)
 		return
 	end
@@ -1398,14 +1601,14 @@ function Defend.DefendThink(bot, lane)
 
 	if state.defendReason == 'base_defense' and distanceToDefendLoc > 3000 then
 		local moveLoc = J.GetStableFormationLocation(bot, 'defend_move_ancient_'..tostring(lane), defendLoc, 300, 30.0)
-		local accepted = J.ActionMoveToLocation(bot, 'defend_move_ancient', moveLoc, 0.5, 240)
+		local accepted = DefendMove(bot,lane,'defend_move_ancient',moveLoc,0.5,240)
 		TraceDefendHandoff(bot,lane,nil,nil,'base_approach',moveLoc,accepted)
 		return
 	end
 
 	if distanceToDefendLoc > nSearchRange then
 		local moveLoc = J.GetStableFormationLocation(bot, 'defend_move_location_'..tostring(lane), defendLoc, 300, 30.0)
-		local accepted = J.ActionMoveToLocation(bot, 'defend_move_location_'..tostring(lane), moveLoc, 0.5, 240)
+		local accepted = DefendMove(bot,lane,'defend_move_location_'..tostring(lane),moveLoc,0.5,240)
 		TraceDefendHandoff(bot,lane,nil,nil,'building_approach',moveLoc,accepted)
 		return
 	end
@@ -1431,7 +1634,7 @@ function Defend.DefendThink(bot, lane)
 		if targetCreep ~= nil
 		then
 			targetCreep = J.GetStickyTarget(bot, 'defend_creep_'..tostring(lane), targetCreep, 1.0, 1200)
-			local accepted = J.ActionAttackUnit(bot, 'defend_attack_creep', targetCreep, true, 0.35)
+			local accepted = DefendAttack(bot,lane,'defend_attack_creep',targetCreep,true,0.35)
 			TraceDefendHandoff(bot,lane,nil,nil,'attack_creep',targetCreep ~= nil and targetCreep:GetLocation() or nil,accepted)
 			return
 		end
@@ -1439,10 +1642,10 @@ function Defend.DefendThink(bot, lane)
 
 	local actionLoc = J.GetStableFormationLocation(bot, 'defend_action_'..tostring(lane), defendLoc, 300, 30.0)
 	if weAreStronger or #nInRangeAlly >= #nEnemyHeroes_real then
-		local accepted = J.ActionAttackMove(bot, 'defend_attack_move_'..tostring(lane), actionLoc, 0.5, 260)
+		local accepted = DefendMove(bot,lane,'defend_attack_move_'..tostring(lane),actionLoc,0.5,260,'attack_move')
 		TraceDefendHandoff(bot,lane,nil,nil,'attack_move',actionLoc,accepted)
 	else
-		local accepted = J.ActionMoveToLocation(bot, 'defend_move_fallback_'..tostring(lane), actionLoc, 0.5, 100)
+		local accepted = DefendMove(bot,lane,'defend_move_fallback_'..tostring(lane),actionLoc,0.5,100)
 		TraceDefendHandoff(bot,lane,nil,nil,'move_fallback',actionLoc,accepted)
 	end
 
@@ -1624,8 +1827,10 @@ function Defend.IsValidBuildingTarget(unit)
 end
 
 function Defend.OnEnd(bot,lane)
+	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return end
+	if ExecutionConfig.DefendEnabled(bot) then BuildingDefense.OnEnd(bot,lane);return end
 	TraceDefendHandoff(bot,lane,nil,'mode_end','mode_end')
-	Tasks.Release(bot,TaskName(lane),'mode_end')
+	ReleaseDefendTask(bot,lane,'mode_end',false)
 end
 
 return Defend

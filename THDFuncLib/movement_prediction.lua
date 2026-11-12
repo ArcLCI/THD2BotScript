@@ -1,5 +1,6 @@
 -- 只根据 Bot 可见位置预测；不发单、不清队列、不读取游戏侧路径或隐藏终点。
 local M = { ENABLED = true, TRACE_ENABLED = true, REVISION = 'MOTION-PREDICTION-R2.1' }
+local LongStop = require(GetScriptDirectory()..'/THDFuncLib/long_stop_trace')
 local SAMPLE_INTERVAL, SHORT_WINDOW, MEDIUM_WINDOW = 0.05, 0.12, 0.45
 local MAX_GAP, MAX_SAMPLES, MAX_TARGETS, TARGET_TTL = 0.35, 12, 24, 2
 local STOP_SPEED, TRACE_INTERVAL, TRACE_MAX_DELAY, TRACE_MAX_GAP = 20, 2, 3, 0.15
@@ -19,7 +20,9 @@ local function State(bot)
 	local now = GameTime()
 	local s = bot.THD_MovementPrediction
 	if not s or s.revision ~= M.REVISION or now < s.at then
+		local hero = bot:GetUnitName()
 		s = {revision = M.REVISION, at = now, pumpAt = -100, nextTrace = -100,
+			traceStopAge = hero == 'npc_dota_hero_arc_warden' or hero == 'npc_dota_hero_disruptor',
 			records = {}, sequence = 0, dropped = 0}
 		bot.THD_MovementPrediction = s
 	end
@@ -80,6 +83,7 @@ local function Observe(bot, s, entry, now)
 	if not Visible(entry.unit) then
 		DropComparison(bot, s, entry, 'target_unseen_dead_or_invalid')
 		entry.history, entry.current, entry.velocity = {}, nil, nil
+		entry.stopSince = nil
 		entry.reset = 'reacquired_hold'
 		entry.transition, entry.change = nil, 0
 		return false
@@ -100,6 +104,15 @@ local function Observe(bot, s, entry, now)
 	ResolveComparison(bot, s, entry, previous, current, continuous)
 	entry.current, entry.speed = current, speed
 	entry.controlled = entry.unit:IsStunned() or entry.unit:IsRooted()
+	-- 诊断独立计时：只累计相邻可见、未受控的低速帧，不受估速历史裁剪影响。
+	if entry.traceStopAge then
+		if entry.controlled or not bot:IsAlive() then
+			entry.stopSince = nil
+		elseif not entry.stopSince or not continuous or gap > TRACE_MAX_GAP
+			or Distance(current.point, previous.point) > STOP_SPEED*gap then
+			entry.stopSince = now
+		end
+	end
 	if reset then
 		entry.history, entry.velocity, entry.reset = {}, nil, reset
 		entry.transition, entry.change = nil, 0
@@ -146,7 +159,7 @@ local function Register(bot, s, unit, now)
 			DropComparison(bot, s, s.records[oldest], 'target_capacity')
 			table.remove(s.records, oldest)
 		end
-		entry = {unit = unit, history = {}, reset = 'cold_native'}
+		entry = {unit = unit, history = {}, reset = 'cold_native', traceStopAge = s.traceStopAge}
 		s.records[#s.records+1] = entry
 	end
 	entry.touched = now
@@ -172,6 +185,7 @@ function M.Pump(bot)
 	local s, now = State(bot)
 	if not s or now-s.pumpAt < SAMPLE_INTERVAL then return end
 	s.pumpAt = now
+	if bot.THD_LongStopPending then LongStop.Pump(bot, now) end
 	-- 只更新已被查询的有限目标；沿用现有回调，不调用 GetUnitList 或另建定时器。
 	for i = #s.records, 1, -1 do
 		local entry = s.records[i]
@@ -184,25 +198,7 @@ function M.Pump(bot)
 	end
 end
 
-function M.Predict(bot, unit, delay)
-	if not Visible(unit) then return nil end
-	delay = math.max(0, delay or 0)
-	local s, now = State(bot)
-	if not M.ENABLED or not s then
-		local native = delay > 0 and unit:GetExtrapolatedLocation(delay) or unit:GetLocation()
-		return {point = native, native = native, origin = Copy(unit:GetLocation()),
-			recentWeight = 0, nativeWeight = 1, holdWeight = 0,
-			errorRadius = 0, model = 'native_disabled', at = GameTime(), delay = delay}
-	end
-	local entry = Register(bot, s, unit, now)
-	if not entry then
-		local native = delay > 0 and unit:GetExtrapolatedLocation(delay) or unit:GetLocation()
-		return {point = native, native = native, origin = Copy(unit:GetLocation()),
-			recentWeight = 0, nativeWeight = 1, holdWeight = 0,
-			errorRadius = delay > 0 and 12+unit:GetCurrentMovementSpeed()*delay*0.5 or 0,
-			model = 'capacity_native', at = now, delay = delay}
-	end
-	if not Observe(bot, s, entry, now) then return nil end
+local function ProjectPrediction(entry, unit, now, delay)
 	local current = entry.current
 	local result = {point = Copy(current.point), origin = Copy(current.point), at = now, delay = delay,
 		samples = #entry.history, span = 0, model = 'current', errorRadius = 0, controlled = entry.controlled}
@@ -246,12 +242,59 @@ function M.Predict(bot, unit, delay)
 	result.recentWeight, result.historySpan = recentWeight, historySpan
 	result.nativeWeight, result.holdWeight = 1-recentWeight, 0
 	result.model, result.span, result.velocity = model, span, velocity
+	if delay >= 2 and model == 'stopped' and entry.stopSince then
+		result.observedStopSeconds = now-entry.stopSince
+	end
 	-- 这是初始几何余量估计，不是置信区间或命中概率；不作为全局禁用施法的门槛。
 	result.errorRadius = 8+(disagreement+change)*delay+entry.speed*delay*delay*0.25
 	if model == 'stopped' or model == 'controlled_still' then
 		result.errorRadius = result.errorRadius+entry.speed*delay*0.25
 	end
 	return result
+end
+
+function M.Predict(bot, unit, delay)
+	if not Visible(unit) then
+		local state = bot and bot.THD_MovementPrediction
+		local entry = state and state.traceStopAge and FindEntry(state,unit)
+		if entry then entry.stopSince = nil end
+		return nil
+	end
+	delay = math.max(0, delay or 0)
+	local s, now = State(bot)
+	if not M.ENABLED or not s then
+		local native = delay > 0 and unit:GetExtrapolatedLocation(delay) or unit:GetLocation()
+		return {point = native, native = native, origin = Copy(unit:GetLocation()),
+			recentWeight = 0, nativeWeight = 1, holdWeight = 0,
+			errorRadius = 0, model = 'native_disabled', at = GameTime(), delay = delay}
+	end
+	local entry = Register(bot, s, unit, now)
+	if not entry then
+		local native = delay > 0 and unit:GetExtrapolatedLocation(delay) or unit:GetLocation()
+		return {point = native, native = native, origin = Copy(unit:GetLocation()),
+			recentWeight = 0, nativeWeight = 1, holdWeight = 0,
+			errorRadius = delay > 0 and 12+unit:GetCurrentMovementSpeed()*delay*0.5 or 0,
+			model = 'capacity_native', at = now, delay = delay}
+	end
+	if not Observe(bot, s, entry, now) then return nil end
+	return ProjectPrediction(entry, unit, now, delay)
+end
+
+-- 旁路复用同一投影公式。观察不同帧时只更新局部副本，不注册/续期、不消费 pending。
+function M.Peek(bot, unit, delay)
+	if not M.ENABLED or not Visible(unit) then return nil end
+	local now, state = GameTime(), bot.THD_MovementPrediction
+	local e = state and state.revision == M.REVISION and now >= state.at and FindEntry(state, unit) or nil
+	if not e or not e.current or e.current.at ~= now then
+		local temp = {unit = unit, reset = 'cold_native', history = {}}
+		if e then
+			for _, k in ipairs({'current','velocity','speed','reset','transition','transitionAt','change','traceStopAge','stopSince'}) do temp[k]=e[k] end
+			for i, v in ipairs(e.history) do temp.history[i]=v end
+		end
+		if not Observe(bot, nil, temp, now) then return nil end
+		e = temp
+	end
+	return ProjectPrediction(e, unit, now, delay)
 end
 
 function M.Compare(bot, unit, prediction, context)

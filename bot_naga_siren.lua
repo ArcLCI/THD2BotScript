@@ -459,9 +459,9 @@ end
 ----------------------------------------------------------------------------------------------------
 
 function MinionThink(hMinionUnit)
-	if hMinionUnit ~= nil
-	and not hMinionUnit:IsNull()
-	and hMinionUnit:IsIllusion()
+	-- 先验证回调句柄与同队，再进入专属或通用幻象控制。
+	if hMinionUnit == nil or hMinionUnit:IsNull() or hMinionUnit:GetTeam() ~= GetTeam() then return end
+	if hMinionUnit:IsIllusion()
 	and hMinionUnit:GetUnitName() == bot:GetUnitName()
 	then
 		FlandreIllusionThink(hMinionUnit)

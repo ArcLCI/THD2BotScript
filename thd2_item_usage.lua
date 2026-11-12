@@ -11,6 +11,11 @@ local ItemCounterplay = require(GetScriptDirectory()..'/THDFuncLib/item_counterp
 local CounterplayTrace = require(GetScriptDirectory()..'/THDFuncLib/item_counterplay_trace')
 
 local NativeRetreatTPEntry
+local SharedTeleport
+local function PumpTeleport(bot)
+	SharedTeleport=SharedTeleport or require(GetScriptDirectory()..'/THDFuncLib/teleport')
+	return SharedTeleport.Pump(bot)
+end
 -- 独立的原生 TP 准入回调；不注册 ItemUsageThink，不覆盖英雄原有技能/物品入口。
 function THD_NativeRetreatTP(request)
 	NativeRetreatTPEntry = NativeRetreatTPEntry or require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/native_retreat_tp_entry')
@@ -402,10 +407,13 @@ local function SharedResourceItems(bot)
 	-- 新通用对策物品的短发单窗口与英雄/中立入口共用，防止同帧覆盖。
 	if bot and DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return true end
 	SharedActions=SharedActions or require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+	if SharedActions.YasakaProtected(bot) then return true end
 	if SharedActions.LarvaProtected(bot) then return true end
 	if SharedActions.MedicineProtected(bot) then return true end
+	if SharedActions.EllenProtected(bot) then return true end
 	-- 幽幽子准备、跳跃确认与R之间禁止共享物品插单。
 	if SharedActions.HinaProtected(bot) then return true end
+	if SharedActions.KaguyaProtected(bot) then return true end
 	if SharedActions.YuyukoProtected(bot) then return true end
 	-- 大妖精的已发单窗口同样覆盖独立资源/中立入口，不锁住隐身输出期。
 	if SharedActions.DaiyouseiProtected(bot) then return true end
@@ -421,10 +429,12 @@ function ConsiderSharedResourceItems(bot)
 	if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderSharedResourceItems", "thd2_item_usage.lua:ConsiderSharedResourceItems:482") end; return SharedResourceItems(bot or GetBot())
 end
 -- Can this bot do anything now?
-function IsBotAwake( bot )
+function IsBotAwake( bot, deferResourceItems )
 
 	if bot == nil then bot = GetBot() end
 	if bot == nil then return false end
+	-- 本次TP的观察/取消先于通用保护和限频；不触碰其它技能的生命周期。
+	if PumpTeleport(bot) then return false end
 	MotionPrediction.Pump(bot) -- 先观察再走原有决策限频，近期轨迹不被 0.25 秒门槛截断。
 	pcall(CounterplayTrace.Pump,bot,'hero_awake')
 	local mokou = bot.THD_MokouAction
@@ -437,8 +447,9 @@ function IsBotAwake( bot )
 	if DotaTime() > 0 and not Timer.ShouldRunBotTask(bot, 'ability_usage_think_global', abilityThinkInterval, 0.03) then return false end
 	Scheduler.ObserveTaskRun(bot, 'ability_usage_shared', abilityThinkInterval)
 	if not bot:IsAlive() or bot:IsIllusion() or bot:IsHexed() or bot:IsStunned() then return false end
-	-- 实际英雄共用此入口；物品生命周期占用时不继续发英雄技能覆盖它。
-	if bot==GetBot() and SharedResourceItems(bot) then return false end
+	-- 允许英雄后置普通资源决策，已经发单的恢复品仍先收集确认。
+	if bot==GetBot() and (not deferResourceItems or bot.THD_LotusCast ~= nil)
+		and SharedResourceItems(bot) then return false end
 	return true
 
 end
@@ -1308,7 +1319,8 @@ end
 function ConsiderItemJump( item_jump, delta_min, delta_max, cast_range)
 
 	delta_min = delta_min or 100
-	delta_max = delta_min or 600
+	-- 分别保留调用方传入的两端余量，避免把进攻距离窗口误压成delta_min。
+	delta_max = delta_max or 600
 
 	local npcBot = GetBot()
 
@@ -1702,6 +1714,7 @@ end
 -- 紧急入口只检查中立，不推进普通资源物品；实际发单或已有中立生命周期时返回true。
 function ConsiderNeutralEmergencyItems(bot,tBlacklist,nativeAvailable)
     bot=bot or GetBot()
+    if PumpTeleport(bot) then return true,'teleport_lifecycle' end
     -- 回调存在与否由调用它的英雄脚本作用域判断，不在共享模块猜测VM环境。
     if bot and nativeAvailable~=nil then bot.THD_NeutralNativeAvailable=nativeAvailable end
     NeutralItems=NeutralItems or require(GetScriptDirectory()..'/THDFuncLib/neutral_items')

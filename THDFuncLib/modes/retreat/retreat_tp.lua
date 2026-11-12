@@ -1,5 +1,6 @@
 -- 只判定回泉 TP 的使用场景，不下移动指令，也不接管撤退模式。
 local TP = {}
+local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
 
 local SAMPLE_MAX_GAP = 1.6
 local DAMAGE_QUIET_TIME = 1.25
@@ -93,7 +94,8 @@ function TP.Consider(bot, item, isRetreating, minTPDistance)
 	local hp = health / math.max(1, bot:GetMaxHealth())
 	local mp = bot:GetMaxMana() > 0 and bot:GetMana() / bot:GetMaxMana() or 1
 	local distance = bot:DistanceFromFountain()
-	local channelTime = item:GetChannelTime()
+	-- 回泉与支援共用TP基础时长，发单前getter非正值不再一律拒绝。
+	local channelTime = Teleport.ChannelTime(item)
 	local channelWindow = channelTime + item:GetCastPoint() + CHANNEL_START_MARGIN
 	local walkTime = distance / math.max(1, bot:GetCurrentMovementSpeed())
 	-- 仅拆出拒绝原因；比较顺序、数值及三类场景门槛保持原样。

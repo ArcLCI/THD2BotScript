@@ -131,11 +131,12 @@ function AbilityUsageThink()
 	if ( castExDesire > 0 )
 	then
 		-- 只测量原发单调用的前后时刻，不增加队列、前摇等待或预测提前量。
+		local leadOK, leads = pcall(MotionCastTrace.IkuLeads, npcBot, castExSolution)
 		local orderTiming = MotionCastTrace.ENABLED and {start_game_time = GameTime(), start_time = DotaTime()} or nil
 		npcBot:Action_UseAbilityOnLocation( abilityEx, castExLocation )
 		if orderTiming then orderTiming.return_game_time, orderTiming.return_time = GameTime(), DotaTime() end
 		if ControlTraceAll.ENABLED then pcall(function() ControlTraceAll.FinalSite(npcBot, abilityEx, "ability_item_usage_razor.lua:AbilityUsageThink:128", "Action_UseAbilityOnLocation", castExLocation, "ability_item_usage_razor.lua:AbilityUsageThink:castExDesire", nil) end) end
-		pcall(MotionCastTrace.Order, npcBot, abilityEx, castExLocation, castExSolution, 'ikuEx', abilityEx:GetSpecialValueFloat('delay'), orderTiming)
+		pcall(MotionCastTrace.Order, npcBot, abilityEx, castExLocation, castExSolution, 'ikuEx', abilityEx:GetSpecialValueFloat('delay'), orderTiming, leadOK and leads or nil)
 		Survival.Issued(npcBot,abilityEx,castExLocation,'iku_ex')
 		return
 	end

@@ -26,6 +26,7 @@ THDFuncLib/
 | 原有基础能力、配置和动作/库存服务（9） | `thd_func.lua`、`utils.lua`、`action_intent.lua`、`combat_power.lua`、`consumable_inventory.lua`、`bot_profile.lua`、`bot_diagnostics_config.lua`、`aba_site.lua`、`thd_ward_util.lua` |
 | 通用感知、控制、选点和预测（5） | `control_advice.lua`、`self_control_flight.lua`、`hero_aoe.lua`、`movement_prediction.lua`、`illusion.lua` |
 | 装备决策与库存/动作生命周期（6） | `backpack_guard.lua`、`neutral_items.lua`、`neutral_lifecycle.lua`、`item_counterplay.lua`、`item_counterplay_entry.lua`、`item_rescue.lua` |
+| TP目标、角色落点、本次读条与短观察 | `teleport.lua`、`teleport_engagement.lua`、`teleport_observation.lua` |
 | 跨英雄机制先验（1） | `hero_counterplay_traits.lua` |
 | 跨技能、物品和模式入口的运行观察（5） | `acceptance_build.lua`、`acceptance_observer.lua`、`control_trace.lua`、`item_counterplay_trace.lua`、`motion_cast_trace.lua` |
 
@@ -36,7 +37,7 @@ THDFuncLib/
 ## 模式归属
 
 - `modes/evasive/native_skill_path.lua` 随避让入口与危险区查询共用，负责原生技能避让路径发布。
-- `modes/rune/wasteland_config.lua` 当前只控制开局下河道防埋伏规则，由 `opening_rune.lua` 使用。
+- `modes/rune/wasteland_config.lua` 控制开局下河道防埋伏及中路防诱追两个独立开关，由 `opening_rune.lua` 使用；总开关关闭时保留通用等待和原有争符策略。
 - 模式专属实现归入对应目录；共享模式任务/策略归入 `modes/shared`，不在根目录或不同模式目录维护重复实现。
 
 ## 英雄归属
@@ -46,14 +47,17 @@ THDFuncLib/
 | 目录 | 游戏英雄标识 | Bot 槽位 |
 | --- | --- | --- |
 | `daiyousei` | `npc_dota_hero_daiyousei` | `nyx_assassin` |
+| `ellen` | `npc_dota_hero_ellen` | `arc_warden` |
 | `flandre` | `npc_dota_hero_flandre` | `naga_siren` |
 | `hina` | `npc_dota_hero_hina` | `witch_doctor` |
 | `kasen` | `npc_dota_hero_kasen` | `bristleback` |
 | `koakuma` | `npc_dota_hero_koakuma` | `lich` |
 | `larva` | `npc_dota_hero_larva` | `dark_willow` |
+| `lilywhite` | `npc_dota_hero_lily` | `leshrac` |
 | `medicine` | `npc_dota_hero_medicine` | `viper` |
 | `mokou` | `npc_dota_hero_Mokou` | `chaos_knight` |
 | `nitori` | `npc_dota_hero_nitori` | `spectre` |
+| `ran` | `npc_dota_hero_ran` | `puck` |
 | `remilia` | `npc_dota_hero_remilia` | `warlock` |
 | `sagume` | `npc_dota_hero_sagume` | `queenofpain` |
 | `shikieiki` | `npc_dota_hero_shikieiki` | `storm_spirit` |
