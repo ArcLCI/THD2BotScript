@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Power = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
@@ -128,7 +129,7 @@ end
 local function Heroes(bot,listType)
 	local result,seen = {},{}
 	if listType == UNIT_LIST_ALLIED_HEROES then result[1],seen[bot] = bot,true end
-	for _,unit in pairs(GetUnitList(listType)) do
+	for _,unit in pairs(UnitScan.Units(listType)) do
 		if not seen[unit] and VisibleHero(unit) then
 			seen[unit] = true
 			result[#result+1] = unit

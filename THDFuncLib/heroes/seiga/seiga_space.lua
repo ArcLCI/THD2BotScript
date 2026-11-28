@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Geometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local SkillGeometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_avoidance_geometry')
 local SkillZones = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones')
@@ -21,7 +22,7 @@ end
 
 function S.Allies(bot)
 	local allies = {}
-	for _, unit in ipairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+	for _, unit in ipairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
 		if unit ~= bot and S.Ally(bot, unit) then allies[#allies+1] = unit end
 	end
 	return allies
@@ -31,7 +32,7 @@ end
 function S.Read(bot)
 	local observation = Towers.Observe(bot, 'seiga')
 	local enemies = {}
-	for _, unit in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, unit in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if S.Visible(unit) and unit:GetTeam() ~= bot:GetTeam() then enemies[#enemies+1] = unit end
 	end
 	return {enemies=enemies, towers=observation.available and observation.towers or nil, zones=SkillZones.Get(bot)}

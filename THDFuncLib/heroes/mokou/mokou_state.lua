@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
@@ -262,7 +263,7 @@ local function Recoverable(bot, e, c)
 	local duration = Special(e, 'duration', 7) + 0.75
 	local visible = {}
 	-- 仅在低血量恢复候选时检查可见英雄；不把1600范围外的可见敌人误当成失踪。
-	for _, enemy in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if enemy ~= nil and not enemy:IsNull() and enemy:CanBeSeen() and enemy:IsAlive() then
 			visible[enemy:GetPlayerID()] = true
 			local distance = GetUnitToUnitDistance(bot, enemy)

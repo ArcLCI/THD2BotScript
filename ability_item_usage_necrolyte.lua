@@ -8,7 +8,7 @@ function AbilityUsageThink()
 	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
 	local bot=GetBot()
 	if not Y.IsHero(bot) then return end
-	-- 独立推进确认窗口，不能先被共享0.25秒门禁或灵魂阶段的无敌判断挡住。
+	-- 灵魂阶段也要推进确认窗口。
 	if Y.Think(bot) or Y.Protected(bot) or Actions.Protected(bot) then return end
 	-- 两个引擎回调共享同一轮尾部，避免旧中立物品入口同帧重复发单。
 	if lastTail==DotaTime() then return end

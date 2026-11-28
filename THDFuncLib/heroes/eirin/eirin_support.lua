@@ -1,6 +1,7 @@
 -- 永琳W修正R5/R2装备：持续观察、治疗箭路风险及Gank交接识别；急救与施法保护优先。
 -- ROAM也可独立进入本模块，显式加载共享物品入口，不依赖英雄脚本的加载顺序。
 require(GetScriptDirectory()..'/thd2_item_usage')
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J=require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Profile=require(GetScriptDirectory()..'/THDFuncLib/bot_profile')
@@ -34,7 +35,7 @@ function S.IsHero(bot)
         and bot:GetAbilityByName(W)~=nil
 end
 local function State(bot)
-    bot.THD_Eirin=bot.THD_Eirin or {nextScan=-math.huge,nextArrow=-math.huge,nextThink=-math.huge,
+    bot.THD_Eirin=bot.THD_Eirin or {nextScan=-math.huge,nextArrow=-math.huge,
         nextMove=-math.huge,nextGankCheck=-math.huge,retryAt=-math.huge,lastCastAt=-math.huge,
         serial=0,health={},channels={}}
     return bot.THD_Eirin
@@ -188,7 +189,7 @@ local function Context(bot,force)
     local c={at=now,origin=Copy(origin),allies={},enemies={},blockers={},pressure={},channelRemaining={}}
     c.gankTarget,c.gankHold,c.gankMission,c.gankStage=target,hold,mission,stage
     local seen={}
-    for _,list in ipairs({GetUnitList(UNIT_LIST_ALLIED_HEROES),GetUnitList(UNIT_LIST_ENEMY_HEROES)}) do
+    for _,list in ipairs({UnitScan.Units(UNIT_LIST_ALLIED_HEROES),UnitScan.Units(UNIT_LIST_ENEMY_HEROES)}) do
         for _,u in pairs(list or {}) do
             if not seen[u] and Visible(u) and u:IsHero() and GetUnitToUnitDistance(bot,u)<=3500 then
                 seen[u]=true
@@ -867,8 +868,6 @@ function S.TryGankOpener(bot,mission,combatTarget)
     local s,now=State(bot),DotaTime()
     WarmArrowPrediction(bot)
     if Observe(bot) or s.lastCastAt==now or Actions.Protected(bot) or J.CanNotUseAction(bot) then return true end
-    if now<(s.nextGankCheck or -math.huge) then return false end
-    s.nextGankCheck=now+SCAN_INTERVAL
     local c=Context(bot)
     if UseEmergency(bot,c) then return true end
     if StealthRetreat(bot) or J.IsRetreating(bot) or J.IsSeriouslyRetreating(bot)
@@ -892,8 +891,6 @@ function S.Think(bot)
         Log(bot,'profile','support','marker='..tostring(Profile.GetProfile(bot) or 'missing_support_fallback'))
     end
     if Observe(bot) or s.lastCastAt==now or Actions.Protected(bot) or J.CanNotUseAction(bot) then return true end
-    if now<s.nextThink then return StealthRetreat(bot) end
-    s.nextThink=now+SCAN_INTERVAL
     local c=Context(bot)
     if UseEmergency(bot,c) then return true end
     -- 只在本机已经撤离时保留E隐身；不持整个增益期的动作锁，也不接管原生撤退。

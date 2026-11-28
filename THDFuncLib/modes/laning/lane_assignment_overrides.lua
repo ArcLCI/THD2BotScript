@@ -11,6 +11,20 @@ return {
 }
 ]]
 return {
+	["npc_dota_hero_lina"] = {
+		-- 灵梦默认四/五号支援；法术跟进提高资源岗位倾向，不锁中路或把三号位当承伤定位。
+		scores = {safe_core=2, mid=4, off_core=6, soft_support=24, hard_support=28},
+		profiles = {
+			damage = {safe_core=22, mid=18, off_core=24, soft_support=6, hard_support=1},
+		},
+	},
+	["npc_dota_hero_legion_commander"] = {
+		-- 秦心默认输出争取一号/中路，力量前排优先三号；最终岗位仍归团队分配器。
+		scores = {safe_core=28, mid=22, off_core=10, soft_support=2, hard_support=0},
+		profiles = {
+			frontline = {safe_core=8, mid=14, off_core=28, soft_support=6, hard_support=0},
+		},
+	},
 	["npc_dota_hero_zuus"] = {
 		-- 辅助五号/四号，半核三号/中路；团队分配器保留最终岗位所有权。
 		scores = {safe_core=0, mid=0, off_core=6, soft_support=24, hard_support=28},
@@ -100,4 +114,26 @@ return {
 			frontline = {off_core=22, safe_core=8, soft_support=6, mid=3, hard_support=1},
 		},
 	},
+	-- 本批单定位A初版与采购、游戏侧加点使用同一定位。
+	["npc_dota_hero_kunkka"] = {scores={safe_core=26,mid=16,off_core=12,soft_support=3,hard_support=0}}, -- 村纱水蜜 A初版
+	["npc_dota_hero_sniper"] = {scores={safe_core=20,mid=24,off_core=12,soft_support=3,hard_support=0}}, -- 灵乌路空 A初版
+	["npc_dota_hero_obsidian_destroyer"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 八云紫 A初版
+	["npc_dota_hero_visage"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 爱丽丝·玛格特罗依德 A初版
+	["npc_dota_hero_lycan"] = {scores={safe_core=26,mid=16,off_core=12,soft_support=3,hard_support=0}}, -- 今泉影狼 A初版
+	["npc_dota_hero_void_spirit"] = {scores={safe_core=6,mid=8,off_core=28,soft_support=12,hard_support=1}}, -- 上白泽慧音 A初版
+	["npc_dota_hero_riki"] = {scores={safe_core=26,mid=16,off_core=12,soft_support=3,hard_support=0}}, -- 多多良小伞 A初版
+	["npc_dota_hero_winter_wyvern"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 蕾蒂·怀特洛克 A初版
+	-- 抓人优先单中拿 E 等级，远射优先发育路，均可按队伍空位补中路。
+	["npc_dota_hero_phantom_assassin"] = {
+		scores={safe_core=20,mid=28,off_core=12,soft_support=3,hard_support=0},
+		profiles={damage_spell={safe_core=26,mid=23,off_core=14,soft_support=4,hard_support=0}},
+	},
+	["npc_dota_hero_pugna"] = {scores={safe_core=20,mid=24,off_core=12,soft_support=3,hard_support=0}}, -- 水桥帕露西 A初版
+	["npc_dota_hero_abyssal_underlord"] = {scores={safe_core=6,mid=8,off_core=28,soft_support=12,hard_support=1}}, -- 火焰猫燐 A初版
+	["npc_dota_hero_rubick"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 古明地觉 A初版
+	["npc_dota_hero_bane"] = {scores={safe_core=20,mid=24,off_core=12,soft_support=3,hard_support=0}}, -- 神绮 A初版
+	["npc_dota_hero_skywrath_mage"] = {scores={safe_core=20,mid=24,off_core=12,soft_support=3,hard_support=0}}, -- 宇佐见堇子 A初版
+	["npc_dota_hero_oracle"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 绵月丰姬 A初版
+	["npc_dota_hero_broodmother"] = {scores={safe_core=6,mid=8,off_core=28,soft_support=12,hard_support=1}}, -- 黑谷山女 A初版
+	["npc_dota_hero_sven"] = {scores={safe_core=0,mid=0,off_core=4,soft_support=24,hard_support=28}}, -- 绵月依姬 A初版
 }

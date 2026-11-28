@@ -37,7 +37,7 @@ function M.IsHero(bot)
 end
 local function State(bot)
     if not bot.THD_Shikieiki then
-        bot.THD_Shikieiki={nextScan=-90,nextOrdinary=-90,retryAt=-90,generation=0,ambiguousUntil=-90,
+        bot.THD_Shikieiki={nextScan=-90,retryAt=-90,generation=0,ambiguousUntil=-90,
             retry={},minions=setmetatable({}, {__mode='k'})}
     end
     return bot.THD_Shikieiki
@@ -513,8 +513,6 @@ local function Release(bot,s,reason)
 end
 local function Acquire(bot,s,c)
     if s.phase or s.pending or Busy(bot) or Disabled(bot) or Actions.Protected(bot) then return end
-    if Now()<s.nextOrdinary then return end
-    s.nextOrdinary=Now()+0.2
     local candidate=Select(bot,s,c)
     if not candidate or Now()<(s.retry[candidate.kind] or -90) then return end
     s.generation=s.generation+1;s.candidate=candidate;s.target=candidate.target;s.phase=candidate.kind

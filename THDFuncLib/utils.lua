@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 --[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
@@ -83,20 +84,6 @@ do
             return ipairs(iterable)
         end
     end
-end
-
-local function __TS__NumberToFixed(self, fractionDigits)
-    if math.abs(self) >= 1e+21 or self ~= self then
-        return tostring(self)
-    end
-    local f = math.floor(fractionDigits or 0)
-    if f < 0 or f > 99 then
-        error("toFixed() digits argument must be between 0 and 99", 0)
-    end
-    return string.format(
-        ("%." .. tostring(f)) .. "f",
-        self
-    )
 end
 
 local function __TS__StringEndsWith(self, searchString, endPosition)
@@ -866,7 +853,6 @@ ____exports.ImportantItems = {"item_black_king_bar", "item_refresher"}
 avoidanceZones = {}
 ____exports.GameStates = {defendPings = nil, recentDefendTime = -200, cachedVars = nil}
 ____exports.LoneDruid = {}
-____exports.FrameProcessTime = 0.05
 ____exports.EstimatedEnemyRoles = {npc_dota_hero_any = {lane = Lane.Mid, role = 2}}
 function ____exports.PrintTable(tbl, indent)
     if indent == nil then
@@ -995,17 +981,6 @@ function ____exports.Shuffle(tbl)
         end
     end
     return tbl
-end
-function ____exports.SetFrameProcessTime(bot)
-    if bot.frameProcessTime == nil then
-        bot.frameProcessTime = ____exports.FrameProcessTime + __TS__NumberToFixed(
-            math.fmod(
-                bot:GetPlayerID() / 1000,
-                ____exports.FrameProcessTime / 10
-            ) * 2,
-            2
-        )
-    end
 end
 function ____exports.GetHumanPing()
     local teamPlayers = GetTeamPlayers(GetTeam())
@@ -1160,7 +1135,7 @@ end
 -- @param name - The name of the ally to find.
 -- @returns The ally if found, null otherwise.
 function ____exports.FindAllyWithName(name)
-    for ____, ally in ipairs(GetUnitList(UnitType.AlliedHeroes)) do
+    for ____, ally in ipairs(UnitScan.Units(UnitType.AlliedHeroes)) do
         if ____exports.IsValidHero(ally) and ({string.find(
             ally:GetUnitName(),
             name
@@ -1397,7 +1372,7 @@ function ____exports.HasAnyEffect(unit, ...)
     )
 end
 function ____exports.IsModeTurbo()
-    for ____, u in ipairs(GetUnitList(UnitType.Allies)) do
+    for ____, u in ipairs(UnitScan.Units(UnitType.Allies, "npc_dota_courier")) do
         if u and u:GetUnitName() == "npc_dota_courier" and u:GetCurrentMovementSpeed() == 1100 then
             return true
         end
@@ -1500,7 +1475,7 @@ function ____exports.findPathAvoidingZones(startPosition, endPosition)
     return {}
 end
 function ____exports.IsBuildingAttackedByEnemy(building)
-    for ____, hero in ipairs(GetUnitList(UnitType.EnemyHeroes)) do
+    for ____, hero in ipairs(UnitScan.Units(UnitType.EnemyHeroes)) do
         if ____exports.IsValidHero(hero) and GetUnitToUnitDistance(building, hero) <= hero:GetAttackRange() + 200 and hero:GetAttackTarget() == building then
             return building
         end
@@ -1555,7 +1530,7 @@ end
 -- @param id - The player id to check.
 -- @returns The enemy hero if found, null otherwise.
 function ____exports.GetEnemyHeroByPlayerId(id)
-    for ____, hero in ipairs(GetUnitList(UnitType.EnemyHeroes)) do
+    for ____, hero in ipairs(UnitScan.Units(UnitType.EnemyHeroes)) do
         if ____exports.IsValidHero(hero) and hero:GetPlayerID() == id then
             return hero
         end
@@ -1851,7 +1826,7 @@ end
 -- @param nRadius - The search radius (e.g. 500 or 2000).
 -- @returns true if we found at least one special AOE threat in range.
 function ____exports.IsAnySpecialAOEThreatNearby(bot, nRadius)
-    for ____, enemy in ipairs(GetUnitList(UnitType.EnemyHeroes)) do
+    for ____, enemy in ipairs(UnitScan.Units(UnitType.EnemyHeroes)) do
         local enemyName = enemy:GetUnitName()
         if ____exports.IsValidHero(enemy) and SpecialAOEHeroesDetails[enemyName] ~= nil then
             local threatInfo = SpecialAOEHeroesDetails[enemyName]

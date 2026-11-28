@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local YuukaUnits = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuuka/yuuka_units')
@@ -112,7 +113,7 @@ end
 
 local function IsEnemyTowerNearTarget(target, range)
 	if target == nil or UNIT_LIST_ENEMY_BUILDINGS == nil or GetUnitList == nil then return false end
-	for _, building in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS) or {}) do
+	for _, building in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS) or {}) do
 		if IsAlive(building) and building.CanBeSeen ~= nil and building:CanBeSeen()
 		then
 			local unitName = building.GetUnitName ~= nil and building:GetUnitName() or ""

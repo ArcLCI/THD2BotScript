@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/bot_generic")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -100,7 +101,7 @@ end
 local function GetOwnedIllusions()
 	local illusions = {}
 	local playerID = GetPlayerID(bot)
-	for _, unit in pairs(GetUnitList(UNIT_LIST_ALLIES)) do
+	for _, unit in pairs(UnitScan.Units(UNIT_LIST_ALLIES, bot:GetUnitName())) do
 		local unitPlayerID = GetPlayerID(unit)
 		if IsValidUnit(unit)
 		and unit:IsIllusion()

@@ -1,7 +1,6 @@
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local X = {}
-local Timer = require(GetScriptDirectory()..'/thd2_timer')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
 local Buildings = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/building_rules')
 local ownerBot
@@ -133,7 +132,6 @@ function X.IllusionThink(owner, hMinionUnit)
 
 	if hMinionUnit:IsIllusion() then
         if ConfuseEnemyWithIllusions(owner, hMinionUnit) > 0 then
-			print("Confusing Enemy...")
             return
         end
     end
@@ -619,10 +617,15 @@ function ConsiderAttack(hMinionUnit)
 end
 
 function GetAttackTarget(hMinionUnit)
-	local cacheKey = 'IllusionAttackTarget-'..tostring(hMinionUnit:GetUnitName())..'-'..tostring(Timer.RoundLocationKey(hMinionUnit:GetLocation()))
-	return Timer.GetOrCompute(cacheKey, 0.4, function()
-		return ComputeAttackTarget(hMinionUnit)
-	end)
+	-- 每个召唤物独立限制全图选敌，未找到目标也等待下一次扫描。
+	local now = GameTime()
+	local last = hMinionUnit.thdAttackScanAt
+	if not last or now < last or now - last >= 0.4 then
+		hMinionUnit.thdAttackScanAt = now
+		hMinionUnit.thdAttackCandidate = ComputeAttackTarget(hMinionUnit)
+	end
+	local target = hMinionUnit.thdAttackCandidate
+	if IsValidUnit(target) and target:GetTeam() ~= hMinionUnit:GetTeam() then return target end
 end
 
 function ComputeAttackTarget(hMinionUnit)

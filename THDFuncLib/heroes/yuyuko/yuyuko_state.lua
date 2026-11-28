@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 -- 幽幽子只有本模块拥有跳大准备；候选不占动作，发单后逐步确认。
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
@@ -34,7 +35,7 @@ end
 function Y.IsHero(bot) return bot~=nil and bot:GetUnitName()==Y.HERO and not bot:IsIllusion() end
 function Y.IsSpirit(bot) return Y.IsHero(bot) and bot:IsAlive() and bot:HasModifier(SPIRIT) end
 local function State(bot)
-	bot.THD_Yuyuko=bot.THD_Yuyuko or {nextScan=-90,retryAt=-90,itemReady={},nextLog={}}
+	bot.THD_Yuyuko=bot.THD_Yuyuko or {nextEntryScan=-90,retryAt=-90,itemReady={},nextLog={}}
 	return bot.THD_Yuyuko
 end
 local function Ability(bot,name) return bot:GetAbilityByName(name) end
@@ -243,7 +244,7 @@ end
 local function Enemies(bot,range)
 	local units={}
 	-- 原始威胁列表保留幻象；进攻计数另行过滤，敌人不可见时不读其属性。
-	for _,u in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _,u in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if Valid(u) and GetUnitToUnitDistance(bot,u)<=range then units[#units+1]=u end
 	end
 	return units
@@ -270,11 +271,11 @@ local function Snapshot(bot)
 				Read(u,'GetEstimatedDamageToTarget',0,false,bot,1,DAMAGE_TYPE_ALL))}
 	end
 	-- 升级跳跃后的落点威胁可能在1600以外；先按距离过滤可见列表，不能把Nearby半径传大。
-	for _,u in ipairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+	for _,u in ipairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
 		if u~=bot and Valid(u) and GetUnitToUnitDistance(bot,u)<=heroRange and not u:IsIllusion() then result.allies[#result.allies+1]=u end
 	end
 	local seen={}
-	local creepLists=creepRange>1600 and {GetUnitList(UNIT_LIST_ENEMY_CREEPS),GetUnitList(UNIT_LIST_NEUTRAL_CREEPS)}
+	local creepLists=creepRange>1600 and {UnitScan.Nearby(bot,UNIT_LIST_ENEMY_CREEPS,creepRange),UnitScan.Nearby(bot,UNIT_LIST_NEUTRAL_CREEPS,creepRange)}
 		or {bot:GetNearbyCreeps(1600,true),bot:GetNearbyNeutralCreeps(1600)}
 	for _,list in ipairs(creepLists) do
 		for _,u in ipairs(list) do
@@ -897,14 +898,14 @@ local function SleepEnd(bot)
 	if not bot:HasModifier(SLEEP) and DotaTime()<(s.nextSleepCheck or -90) then return false end
 	s.nextSleepCheck=DotaTime()+0.1
 	-- Bot不暴露modifier施法者；有另一幽幽子在场时不推定全局梦境归属。
-	for _,list in ipairs({GetUnitList(UNIT_LIST_ALLIED_HEROES),GetUnitList(UNIT_LIST_ENEMY_HEROES)}) do
+	for _,list in ipairs({UnitScan.Units(UNIT_LIST_ALLIED_HEROES),UnitScan.Units(UNIT_LIST_ENEMY_HEROES)}) do
 		for _,u in ipairs(list) do
 			if u~=bot and Valid(u) and u:GetUnitName()==Y.HERO then s.otherYuyuko=true end
 		end
 	end
 	if s.otherYuyuko then return false end
 	local transferred=bot:HasModifier(SLEEP)
-	for _,u in ipairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+	for _,u in ipairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
 		if Valid(u) and u:HasModifier(SLEEP) then transferred=true end
 	end
 	local focus=false
@@ -1046,8 +1047,6 @@ function Y.Think(bot)
 	if not bot:IsMuted() and Ready(horse) and horse:GetToggleState() then
 		Issue(bot,horse);s.actionUntil=now+0.2;s.consumed=true;return true
 	end
-	if now<s.nextScan then return Y.IsSpirit(bot) end
-	s.nextScan=now+0.25
 	-- profile接口保持固定damage，未知/旧标记不会切换到另一套购买行为。
 	s.observedProfile=Profiles.GetProfileOrDefault(bot,Profiles.DAMAGE);s.profile=Profiles.DAMAGE
 	local snapshot=Snapshot(bot)
@@ -1063,6 +1062,9 @@ function Y.Think(bot)
 		if UseQ(bot,snapshot,false) or UseW(bot,snapshot,false) then s.consumed=true end
 		return true
 	end
+	-- 跳大及隔离模拟需要搜索多组落点；其余施法和紧急打断继续逐回调判断。
+	local scanEntry=not retreat and now>=s.retryAt and now>=s.nextEntryScan
+	if scanEntry then s.nextEntryScan=now+0.25 end
 	if not retreat and now>=s.retryAt then
 		if BeginLane(bot,snapshot) then s.consumed=true;return true end
 		-- 未形成跳大装备时仍允许原地跟进完整控制窗口，不把R一直留到三件套。
@@ -1070,14 +1072,16 @@ function Y.Think(bot)
 			local standing=Evaluate(bot,bot:GetLocation(),snapshot,false,false)
 			if standing and standing.interruptRisk==0 then StartR(bot);s.consumed=true;return true end
 		end
-		local candidate,why=Y.FindEntry(bot,snapshot)
-		if candidate then s.consumed=Begin(bot,candidate);return true end
-		if why~='entry_items_not_ready' then Y.Log(bot,'reject',why) end
+		if scanEntry then
+			local candidate,why=Y.FindEntry(bot,snapshot)
+			if candidate then s.consumed=Begin(bot,candidate);return true end
+			if why~='entry_items_not_ready' then Y.Log(bot,'reject',why) end
+		end
 	else
 		LaneDiagnostic(bot,{[retreat and 'retreat_or_recovery' or 'retry_backoff']=1},snapshot)
 	end
 	if UseW(bot,snapshot,retreat) then s.consumed=true;return true end
-	if not retreat and now>=s.retryAt and IsolateForEntry(bot,snapshot) then s.consumed=true;return true end
+	if scanEntry and IsolateForEntry(bot,snapshot) then s.consumed=true;return true end
 	local lamp=Y.Item(bot,'item_tsundere')
 	if not bot:IsMuted() and Ready(lamp) and #snapshot.enemies>0 and bot:GetHealth()/bot:GetMaxHealth()<0.35 then
 		Issue(bot,lamp);s.actionUntil=now+0.2;s.consumed=true;return true

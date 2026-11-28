@@ -3,7 +3,6 @@ local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local Utils = require( GetScriptDirectory()..'/THDFuncLib/utils')
 local J = require( GetScriptDirectory()..'/THDFuncLib/thd_func')
-local Timer = require(GetScriptDirectory()..'/thd2_timer')
 local LaneDiagnostics = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment_diagnostics')
 local StrategyShadow = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/strategy_phase')
 
@@ -172,7 +171,6 @@ end
 
 if local_mode_laning_generic then
 	function Think()
-		if not Timer.ShouldRunBotTask(bot, 'laning_think', 0.15, 0.02) then return end
 		if J.CanNotUseAction(bot) then return end
 		if J.Retreat.ShouldYield(bot, J.Retreat.HIGH) then return end
 		local hitCreep, moveToCreep = GetBestLastHitCreep(nEnemyCreeps)

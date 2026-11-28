@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
 require(GetScriptDirectory() .. "/thd2_item_usage")
@@ -135,7 +136,7 @@ end
 
 local function GetVisibleEnemies(range)
 	local result = {}
-	for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if IsValidEnemyHero(enemy) and GetUnitToUnitDistance(bot, enemy) <= range then
 			table.insert(result, enemy)
 		end
@@ -327,7 +328,7 @@ local function IsReaperPathClear(ability, target)
 
 	-- 生命收割者命中首个敌方单位即停止；独立施法时只在目标前方弹道净空时使用。
 	for _, unitList in ipairs({UNIT_LIST_ENEMY_HEROES, UNIT_LIST_ENEMY_CREEPS}) do
-		for _, unit in pairs(GetUnitList(unitList)) do
+		for _, unit in pairs(UnitScan.Nearby(bot, unitList, math.ceil((math.sqrt(lineLengthSqr) + hitbox + 20) / 256) * 256)) do
 			if IsBlockingUnit(unit) then return false end
 		end
 	end
@@ -953,7 +954,7 @@ end
 function AbilityUsageThink()
 	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
 	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
-	-- 帕秋莉连段需要逐帧输入属性，不能使用IsBotAwake内置的0.25秒全局门控。
+	-- 帕秋莉的属性输入和技能确认由连段状态推进。
 	if bot == nil or bot:IsIllusion() or bot:IsHexed() or bot:IsStunned() then return end
 	if type(ObserveAbilityUsageTask) == 'function' then
 		ObserveAbilityUsageTask(bot, 'ability_usage_unthrottled', 0)

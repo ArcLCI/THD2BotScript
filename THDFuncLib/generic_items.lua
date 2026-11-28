@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() ..  "/thd2_item_usage")
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
@@ -555,7 +556,7 @@ X.ConsiderItemDesire["item_tpscroll"] = function(bot, hItem)
 			if ancientTower1 == nil and ancientTower2 == nil
 --				and nAncient:WasRecentlyDamagedByCreep( 5.0 )
 			then
-				local nAllEnemyCreeps = GetUnitList( UNIT_LIST_ENEMY_CREEPS )
+				local nAllEnemyCreeps = UnitScan.Nearby(nAncient, UNIT_LIST_ENEMY_CREEPS, 800)
 				for _, creep in pairs( nAllEnemyCreeps )
 				do
 					if J.IsValid(creep)
@@ -627,6 +628,7 @@ end
 
 function X.Think(bot)
 	if bot == nil or bot:IsNull() then return end
+	if Actions.KokoroProtected(bot) then return end
 	if Teleport.Pump(bot) then return end
 	if Actions.YasakaProtected(bot) then return end
 	-- 紧急中立先检查，公共入口会让出已有施法/物品保护窗口。
@@ -644,13 +646,7 @@ function X.Think(bot)
 	if bot.THD_SagumeActionUntil ~= nil and DotaTime() < bot.THD_SagumeActionUntil then NoteItemUsageSkip(bot,'sagume_action');return end
 	if bot:IsInvulnerable() or not bot:IsHero() or not bot:IsAlive() or not string.find(bot:GetUnitName(), "hero") or bot:IsIllusion() then NoteItemUsageSkip(bot,'unit_unavailable');return end
 	if J.IsTowerEscapeActive(bot) then NoteItemUsageSkip(bot,'tower_escape');return end
-	if bot.lastItemFrameProcessTime == nil then bot.lastItemFrameProcessTime = DotaTime() end
-
-	local itemThinkInterval = Scheduler.GetLowPowerThinkInterval(bot, bot.frameProcessTime or 0.1, 1.25, 'item_usage_generic')
-	if DotaTime() > 30 and (DotaTime() - bot.lastItemFrameProcessTime < itemThinkInterval) then NoteItemUsageSkip(bot,'scheduler_throttled');return end
-
-	bot.lastItemFrameProcessTime = DotaTime()
-	Scheduler.ObserveTaskRun(bot, 'item_usage_generic', itemThinkInterval)
+	Scheduler.ObserveTaskRun(bot, 'item_usage_generic', 0)
 	-- 上面的单位检查已排除幻象；继续本英雄的物品调度。
 	LotusItems.Observe(bot,'item_complement_entered','dispatch')
 	ItemUsageComplement(bot)

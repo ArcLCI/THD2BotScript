@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 -- 大妖精物理爆发：候选只描述意图，统一提交单个动作，不持有移动/模式所有权。
 local J = require(GetScriptDirectory() .. '/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory() .. '/THDFuncLib/action_intent')
@@ -288,7 +289,7 @@ local function GuardCandidate(c, emergencyOnly)
 	-- 不依赖附近英雄列表是否包含自机；同轮全图友军最多读取一次。
 	if not c.guardAllies then
 		c.guardAllies={c.bot}
-		for _,ally in pairs(global and GetUnitList(UNIT_LIST_ALLIED_HEROES) or c.allies) do
+		for _,ally in pairs(global and UnitScan.Units(UNIT_LIST_ALLIED_HEROES) or c.allies) do
 			if ally~=c.bot then table.insert(c.guardAllies,ally) end
 		end
 	end
@@ -363,13 +364,13 @@ local function JumpContext(c)
 	for key,value in pairs(c) do jc[key]=value end
 	jc.enemies={};jc.allies={};jc.towers={}
 	-- 999码落点加威胁半径超过GetNearby的1600上限，改用可见公开列表手动筛选。
-	for _,enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _,enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if Enemy(c.bot,enemy) and GetUnitToUnitDistance(c.bot,enemy)<=2100 then table.insert(jc.enemies,enemy) end
 	end
-	for _,ally in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+	for _,ally in pairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
 		if Valid(ally) and GetUnitToUnitDistance(c.bot,ally)<=2100 then table.insert(jc.allies,ally) end
 	end
-	for _,tower in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _,tower in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if Valid(tower) and tower:IsTower() and GetUnitToUnitDistance(c.bot,tower)<=2100 then table.insert(jc.towers,tower) end
 	end
 	c.jumpContext=jc

@@ -67,18 +67,28 @@ local function Collect(bot, origin, range, radius, delay, maxHealth, options)
 	return records
 end
 
+-- 第二、第三近的命中目标各距圈边多远。人数不足时不参与相应一档的比较。
+function A.CircleDepths(radius, squaredDistances)
+	table.sort(squaredDistances)
+	return squaredDistances[2] and radius-math.sqrt(squaredDistances[2]) or -1,
+		squaredDistances[3] and radius-math.sqrt(squaredDistances[3]) or -1
+end
+
 local function Count(records, center, origin, options)
 	local count, marginCount, witness = 0, 0, options.target == nil
+	local distances = options.preferCore and {} or nil
 	for _, record in ipairs(records) do
 		local distance = HitDistanceSqr(record.point, center, origin, options)
 		if distance <= options.radius*options.radius then
 			count = count + 1
+			if distances then distances[count] = distance end
 			if record.unit == options.target then witness = true end
 			local inner = options.radius-record.errorRadius
 			if inner >= 0 and distance <= inner*inner then marginCount = marginCount+1 end
 		end
 	end
-	return witness and count or 0, witness and marginCount or 0
+	if distances and witness then return count, marginCount, A.CircleDepths(options.radius, distances) end
+	return witness and count or 0, witness and marginCount or 0, -1, -1
 end
 
 function A.Count(bot, center, radius, delay, options)
@@ -97,12 +107,12 @@ function A.Find(bot, tag, origin, range, radius, delay, maxHealth, options)
 	options = options or {}
 	range, radius, delay, maxHealth = math.max(0, range), math.max(0, radius), math.max(0, delay or 0), maxHealth or 0
 	local geometry = {radius = radius, shape = options.shape, length = options.length or range,
-		castRange = range, lineFromCaster = options.lineFromCaster, target = options.target}
+		castRange = range, lineFromCaster = options.lineFromCaster, target = options.target, preferCore = options.preferCore}
 	local empty = {count = 0, marginCount = 0, targetloc = origin}
 	if bot == nil or origin == nil then return empty end
 	local records = Collect(bot, origin, range, radius, delay, maxHealth, options)
 	if #records == 0 then return empty end
-	-- 键包含完整几何/用途和本次预测位置；每实体/tag 只留最后一份，移动不产生无界缓存。
+	-- 大范围查询复用候选落点，再以本轮几何和预测重新计数；局部查询仍匹配完整输入。
 	local parts = {tostring(GetTeam()), tostring(origin.x), tostring(origin.y), tostring(origin.z), tostring(range),
 		tostring(radius), tostring(delay), tostring(maxHealth), tostring(options.shape), tostring(geometry.length),
 		tostring(options.lineFromCaster), tostring(options.target), tostring(options.filter), tostring(options.allowIllusions)}
@@ -129,17 +139,20 @@ function A.Find(bot, tag, origin, range, radius, delay, maxHealth, options)
 		return {count = count, marginCount = marginCount, targetloc = point,
 			prediction = {at = now, tag = tag, radius = radius, delay = delay, records = records}}
 	end
-	if saved and saved.key == key and now >= saved.at and now - saved.at <= 0.1 then
-		return Result(saved.point)
+	if saved and saved.preferCore == options.preferCore and now >= saved.at and now - saved.at <= 0.1
+	and (saved.key == key or range + radius > 1600) then
+		return Result(Project(origin, saved.point, range))
 	end
 	local bestPoint = origin
-	local bestCount, bestMargin = Count(records, origin, origin, geometry)
+	local bestCount, bestMargin, bestSecond, bestThird = Count(records, origin, origin, geometry)
 	local function Consider(point)
 		point = Project(origin, point, range)
-		local count, marginCount = Count(records, point, origin, geometry)
-		-- 预测人数仍是主排序；人数相同才偏向能容纳误差余量的落点，不扩大技能半径。
-		if count > bestCount or (count == bestCount and marginCount > bestMargin) then
+		local count, marginCount, second, third = Count(records, point, origin, geometry)
+		-- 只有选择了圈内余量的调用方才会得到非负深度，其他技能仍按既有误差余量解平局。
+		if count > bestCount or (count == bestCount and (second > bestSecond or
+			(second == bestSecond and (third > bestThird or (third == bestThird and marginCount > bestMargin))))) then
 			bestPoint, bestCount, bestMargin = point, count, marginCount
+			bestSecond, bestThird = second, third
 		end
 	end
 	for _, record in ipairs(records) do Consider(record.point) end
@@ -159,7 +172,7 @@ function A.Find(bot, tag, origin, range, radius, delay, maxHealth, options)
 			end
 		end
 	end
-	cache[tag] = {key = key, at = now, point = bestPoint}
+	cache[tag] = {key = key, at = now, point = bestPoint, preferCore = options.preferCore}
 	return Result(bestPoint)
 end
 

@@ -4,6 +4,7 @@ local MystiaCharge = require(GetScriptDirectory()..'/THDFuncLib/heroes/mystia/my
 local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Clown=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/clown_avoidance')
 local NeutralLifecycle=require(GetScriptDirectory()..'/THDFuncLib/neutral_lifecycle')
+local InitialLifecycle=require(GetScriptDirectory()..'/THDFuncLib/heroes/initial/lifecycle')
 
 -- 仅记录确实提交的命令；不改变旧接口的动作、欲望或保护规则。
 function A.NoteIssued(unit, kind, target, location)
@@ -180,8 +181,35 @@ function A.YasakaProtected(unit)
 	return false
 end
 
+-- 秦心保护起施确认、两种R和已核定的短撤离点；E可选二段与D/F增益不占整段动作权。
+function A.KokoroProtected(unit)
+	if unit==nil or unit~=GetBot() or unit:GetUnitName()~='npc_dota_hero_legion_commander' or not unit:IsAlive() then return false end
+	if unit:HasModifier('modifier_ability_thdots_kokoro04_caster')
+	or unit:HasModifier('modifier_ability_thdots_kokoro04_caster_wanbaochui')
+	or unit:HasModifier('modifier_thdots_medicine04_debuff') then return true end
+	local s=unit.THD_Kokoro
+	if s then
+		-- 斩击后撤离点每次复核只续0.25秒；无安全点/无进展时不压住原生模式。
+		if s.disengage and DotaTime()<s.disengage.untilAt then return true end
+		-- 零前摇也保留发单当帧，防止另一入口在引擎处理前覆盖；不增加跨帧等待。
+		if s.issuedAt==DotaTime() then return true end
+		local p=s.pending
+		if p and p.handle and not p.handle:IsNull() and (DotaTime()<p.untilAt
+			or p.handle:IsInAbilityPhase() or p.handle:IsChanneling()) then return true end
+		if s.aim and DotaTime()<s.aim.untilAt then return true end
+	end
+	for _,name in ipairs({'ability_thdots_kokoro01','ability_thdots_kokoro02','ability_thdots_kokoro03',
+		'ability_thdots_kokoro04','ability_thdots_kokoro04_WBC','ability_thdots_kokoroEx','ability_thdots_kokoroEx_2'}) do
+		local a=unit:GetAbilityByName(name)
+		if a and (a:IsInAbilityPhase() or a:IsChanneling()) then return true end
+	end
+	return false
+end
+
 function A.Protected(unit, owner, lifecycleOnly)
 	if unit == nil or unit:IsNull() or not unit:IsAlive() then return true end
+	if InitialLifecycle.Protected(unit) then return true end
+	if owner~='kokoro' and A.KokoroProtected(unit) then return true end
 	if A.YasakaProtected(unit) then return true end
 	if owner~='ran' and A.RanProtected(unit) then return true end
 	if owner ~= 'mystia_charge' and unit.THD_MystiaCharge and MystiaCharge.Active(unit) then return true end

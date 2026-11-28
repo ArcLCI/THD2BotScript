@@ -397,11 +397,11 @@ local function IsSupportLaneSafe(bot)
 		if IsValidUnit(member)
 			and GetAssignedLane(member) == lane
 		then
-			local memberIsBot = GetPlayerID(member) == botID
-			if not memberIsBot and J.Retreat.ShouldYield(member, J.Retreat.HIGH) then return false end
+			local isInitiator = GetPlayerID(member) == botID
+			if not isInitiator and member:IsBot() and J.Retreat.ShouldYield(member, J.Retreat.HIGH) then return false end
 			if GetDistanceToLocation(member, laneFront) <= Config.LOCAL_FIGHT_RADIUS then
 				allies = allies + 1
-				if not memberIsBot then remainingAllies = remainingAllies + 1 end
+				if not isInitiator then remainingAllies = remainingAllies + 1 end
 			end
 		end
 	end

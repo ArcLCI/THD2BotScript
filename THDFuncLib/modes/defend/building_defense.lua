@@ -8,6 +8,8 @@ local Zones=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_zones
 local Effects=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/skill_effects')
 local Geometry=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
 local Config=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
+local Teleport=require(GetScriptDirectory()..'/THDFuncLib/teleport')
+local RetreatTP=require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/retreat_tp')
 local B={}
 local PLAN_INTERVAL,MAX_TARGETS,MAX_POINTS=0.5,8,12
 local function Name(lane) return 'defend_'..tostring(lane) end
@@ -53,6 +55,14 @@ local function Assignments(bot,world)
 end
 local function SelectObjective(bot,lane,world)
 	local assignments=Assignments(bot,world)
+	local siege=world.siegedHighGround
+	if bot.THD_KeineSiege and bot.THD_KeineSiege~=siege then bot.THD_KeineSiege=nil end
+	if siege and bot:GetUnitName()=='npc_dota_hero_void_spirit'
+	and HP(bot)>=0.35 and bot:GetActiveMode()~=BOT_MODE_RETREAT then
+		-- 慧音作为额外支援回到这一条防线；四塔和主堡沿用中路防守入口。
+		if (siege.lane or LANE_MID)==lane then return siege,siege.responders,true end
+		return
+	end
 	local assigned=assignments[bot:GetPlayerID()]
 	if assigned and (assigned.objective.lane or LANE_MID)==lane then return assigned.objective,assigned.response end
 end
@@ -234,7 +244,8 @@ local function Safety(bot,objective,point,sense)
 	local support=1
 	for _,ally in ipairs(sense.allies) do
 		if ally~=bot and Valid(ally) and not ally:IsIllusion() and HP(ally)>=0.4
-		and ally:GetActiveMode()~=BOT_MODE_RETREAT and GetUnitToLocationDistance(ally,point)<=1000 then support=support+1 end
+		and GetUnitToLocationDistance(ally,point)<=1000
+		and (not ally:IsBot() or ally:GetActiveMode()~=BOT_MODE_RETREAT) then support=support+1 end
 	end
 	for _,tower in ipairs(sense.towers or {}) do
 		local unit=tower.building
@@ -350,6 +361,19 @@ local function Plan(bot,lane,state,world,now)
 		state.waitSince=nil
 		return true
 	end
+	if bot.THD_KeineSiege==objective
+	and (state.phase=='rally' or GetUnitToLocationDistance(bot,objective.location)>objective.radius) then
+		-- 边路没有安全的普攻站位时，先回建筑靠泉水一侧，再用同一份防守观察重选。
+		local fountain=J.Utils.GetTeamFountainTpPoint()
+		local offset=fountain-objective.location
+		local distance=offset:Length2D()
+		local point=distance>650 and objective.location+offset*(650/distance) or fountain
+		if Distance(sense.origin,point)>80 and Safety(bot,objective,point,sense)~=nil then
+			state.point,state.target,state.phase,state.reason=Copy(point),nil,'rally','keine_high_ground_return'
+			state.waitSince=nil
+			return true
+		end
+	end
 	-- 等援/补观察是一次有截止的等待，不把重复到位或任务代际变化当作防守成果。
 	local safe=Safety(bot,objective,sense.origin,sense)
 	local lossSafe=not objective.recentLoss or (objective.timeToFall and objective.timeToFall>6)
@@ -388,7 +412,7 @@ function B.GetDesire(bot,lane,world)
 		end
 		return 0
 	end
-	local objective,response=SelectObjective(bot,lane,world)
+	local objective,response,keineRecall=SelectObjective(bot,lane,world)
 	if not objective or not Valid(objective.building) then
 		local stillPressured=false
 		for _,observed in ipairs(world.objectives or {}) do
@@ -409,6 +433,7 @@ function B.GetDesire(bot,lane,world)
 		state.workAt=nil
 		return Stop(bot,lane,state,'serious_danger',false)
 	end
+	if keineRecall then bot.THD_KeineSiege=objective end
 	if now<(state.retryAt or -90) then return 0 end
 	state.response=response
 	local working=ObserveWork(bot,objective,state,now)
@@ -420,7 +445,7 @@ function B.GetDesire(bot,lane,world)
 		-- 降报价而不清当前动作；若原生攻击尚未接管，当前防守仍可续接同一合法目标。
 		return Offer(bot,lane,state,0.5)
 	end
-	if not state.response.picks[bot:GetPlayerID()] then return Stop(bot,lane,state,'response_covered',false) end
+	if not keineRecall and not response.picks[bot:GetPlayerID()] then return Stop(bot,lane,state,'response_covered',false) end
 	if state.phase=='engaged' then
 		-- 当前工作证据结束时重规划，不把刚才的0.5交接点当成新的普通驻守计划。
 		InvalidatePlan(state,'work_evidence_ended')
@@ -474,9 +499,27 @@ function B.OnStart(bot,lane)
 	if task then bot.laneToDefend=lane end
 end
 
+local function TryKeineRecallTP(bot,lane,state)
+	local objective,now=state.objective,DotaTime()
+	if Responders.KeineRecallBuilding(bot,lane)~=objective.building
+	or GetUnitToLocationDistance(bot,objective.location)<=5000
+	or now<(state.nextRecallTP or -90) then return false end
+	state.nextRecallTP=now+1
+	local item=Teleport.Item(bot)
+	if not J.CanCastAbility(item) or bot:IsRooted() or bot:IsMuted() then return false end
+	local channelWindow=Teleport.ChannelTime(item)+item:GetCastPoint()+0.4
+	if not RetreatTP.IsChannelSiteSafe(bot,channelWindow) then return false end
+	-- 已接管防守且离家很远才请求共享TP；落点或读条条件不成立就接着步行。
+	local context=Teleport.Context(bot,'defend',lane)
+	context.owner='keine_defend'
+	local plan=Teleport.Plan(bot,item,objective.location,context)
+	return plan~=nil and Teleport.Issue(bot,item,plan)~=nil
+end
+
 function B.Think(bot,lane)
 	local state=State(bot,lane)
-	if J.CanNotUseAction(bot) or Actions.Protected(bot,nil,true) then
+	if (bot.THD_TP and bot.THD_TP.owner=='keine_defend' and Teleport.Pump(bot))
+	or J.CanNotUseAction(bot) or Actions.Protected(bot,nil,true) then
 		if Tasks.Active(bot,Name(lane)) then Execution.Report(bot,lane,Tasks.Capture(bot),'protected_lifecycle') end
 		return
 	end
@@ -489,6 +532,7 @@ function B.Think(bot,lane)
 	local retreat=J.Retreat.GetState(bot)
 	if retreat.severity>=J.Retreat.HIGH then Stop(bot,lane,state,'serious_danger',false);return end
 	if not Execution.Commit(bot,lane) or not Execution.Check(bot,lane) then return end
+	if bot.THD_KeineSiege and TryKeineRecallTP(bot,lane,state) then return end
 	if state.phase=='wait' then
 		if not state.waitSince or DotaTime()-state.waitSince>=2 then
 			state.waitSpent=true;Stop(bot,lane,state,'bounded_wait_finished',false);return

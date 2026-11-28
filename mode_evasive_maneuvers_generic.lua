@@ -1,8 +1,10 @@
 local Tasks = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
+local ZoneSnapshot = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/zone_snapshot')
 local ExecutionConfig = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local NativePushObserver = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_push_observer')
 local NativeBuildingGuard = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_push_guard')
+local Siege = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/high_ground_siege')
 local NativePursuitDepth = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_pursuit_depth')
 local OpeningCombat = require(GetScriptDirectory()..'/THDFuncLib/modes/rune/opening_combat')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
@@ -149,6 +151,7 @@ local function EvaluateDesire()
 end
 
 function GetDesire()
+	ZoneSnapshot.Poll(bot)
 	-- 全英雄模式评估入口：只发布观测，不申请模式或发单；内部独立节流与异常隔离。
 	PublishNativePath(bot)
 	NativePursuitDepth.Pump(bot)
@@ -156,6 +159,12 @@ function GetDesire()
 	Clown.Pump(bot)
 	NativePushObserver.Observe(bot)
 	local score=EvaluateDesire()
+	if score<=0 and bot:IsAlive() then
+		local scene=Siege.Get(bot)
+		if scene and scene.exit and not bot:IsRooted() and not Actions.Protected(bot) then
+			score=0.985;pendingSource='siege_regroup'
+		end
+	end
 	-- 既有施法/规避provider先行；仅在空闲入口处理开局抢符交接后的人数劣势。
 	if score<=0 then
 		score=OpeningCombat.GetDesire(bot)
@@ -179,7 +188,7 @@ function OnStart()
 	Tasks.Start(bot,'evasive_maneuvers')
 	local lilyTask=Tasks.Active(bot,'evasive_maneuvers')
 	if lilyTask and lilyTask.kind=='tei_action_guard' then return end
-	if lilyTask and lilyTask.kind=='lily_position' then return end
+	if lilyTask and (lilyTask.kind=='lily_position' or lilyTask.kind=='siege_regroup') then return end
 	if Ellen.Protected(bot) then return end
 	if Actions.LarvaProtected(bot) then return end
 	if NeutralLifecycle.NeedsMode(bot) then return end
@@ -217,7 +226,7 @@ function OnEnd()
 	if Kaguya.OnEnd(bot) then return end
 	if TeiBurst.OnEnd(bot) then return end
 	if TeiEngagement.OnEnd(bot) then return end
-	if task and (task.kind=='native_push_guard' or task.kind=='native_building_guard') then return end
+	if task and (task.kind=='native_push_guard' or task.kind=='native_building_guard' or task.kind=='siege_regroup') then return end
 	if task and task.kind=='opening_combat' then OpeningCombat.OnEnd(bot);return end
 	if Mokou.OnEnd(bot) then return end
 	if Kasen.OnEnd(bot) then return end
@@ -264,6 +273,13 @@ function Think()
 	if task.kind=='kaguya' then Kaguya.Think(bot);return end
 	if task.kind=='native_push_guard' then return end
 	if task.kind=='native_building_guard' then NativeBuildingGuard.Think(bot);return end
+	if task.kind=='siege_regroup' then
+		local scene=Siege.Get(bot)
+		if scene and scene.exit and not bot:IsRooted() and not Actions.Protected(bot) then
+			Actions.Move(bot,scene.exit,100,'move',false,'siege_regroup')
+		end
+		return
+	end
 	if task.kind=='opening_combat' then OpeningCombat.Think(bot);return end
 	if task.kind=='mokou' then Mokou.Think(bot);return end
 	if task.kind=='kasen' then Kasen.Think(bot);return end

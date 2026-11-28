@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/bot_generic")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -50,7 +51,7 @@ end
 
 local function GetAllWolves()
 	local wolves = {}
-	for _, unit in pairs(GetUnitList(UNIT_LIST_ALLIES)) do
+	for _, unit in pairs(UnitScan.Units(UNIT_LIST_ALLIES, WOLF_UNIT_NAME)) do
 		if IsValidUnit(unit) and unit:GetUnitName() == WOLF_UNIT_NAME then
 			table.insert(wolves, unit)
 		end
@@ -207,7 +208,7 @@ end
 local function IsHeroTargetSafe(wolf, target)
 	if GetUnitToUnitDistance(bot, target) > MAX_WORK_DISTANCE then return false end
 	local targetIsUnderTower = false
-	for _, building in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _, building in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if IsValidUnit(building)
 		and building:IsTower()
 		and GetUnitToUnitDistance(building, target) <= 900

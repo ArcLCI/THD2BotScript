@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 
 local X = {}
@@ -6,12 +7,10 @@ local HERO_NAME = "npc_dota_hero_rattletrap"
 local ULTIMATE_MODIFIER = "modifier_ability_thdots_sunny04"
 local TARGET_RANGE = 1600
 local RELEASE_HEALTH_RATIO = 0.35
-local THINK_INTERVAL = 0.10
 
 local function NewState()
 	return {
 		phase = "idle",
-		lastThinkTime = -90,
 		lastTargetSeenTime = -90,
 	}
 end
@@ -66,7 +65,7 @@ end
 
 local function FindBestTarget(bot, state)
 	local best = nil
-	for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if IsVisibleRealHero(bot, enemy)
 		and GetUnitToUnitDistance(bot, enemy) <= TARGET_RANGE
 		and IsBetterTarget(bot, state, enemy, best)
@@ -105,7 +104,6 @@ function X.BeginCast(bot, target, reason)
 		preferredTarget = target,
 		lockedTarget = target,
 		castReason = reason or "unknown",
-		lastThinkTime = -90,
 		lastTargetSeenTime = -90,
 	}
 	RememberTarget(bot.sunnyUltimateState, target)
@@ -134,9 +132,6 @@ function X.Think(bot)
 	if ShouldReleaseActiveControl(bot, state) then return false end
 	if J.CanNotUseAction(bot) then return true end
 
-	local now = DotaTime()
-	if now - (state.lastThinkTime or -90) < THINK_INTERVAL then return true end
-	state.lastThinkTime = now
 
 	local target = state.lockedTarget
 	if not IsVisibleRealHero(bot, target) or GetUnitToUnitDistance(bot, target) > TARGET_RANGE then

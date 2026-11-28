@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Trace = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
@@ -326,7 +327,7 @@ local function SpellPositionJump(c)
 	if not Position.SafePoint(c.bot, location) then return false end
 	-- 候选落点可能超出自身附近查询半径，只在跳跃候选成立时检查可见英雄和建筑。
 	local enemies = 0
-	for _, enemy in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if IsValid(enemy) then
 			local gap = GetUnitToLocationDistance(enemy, location)
 			if gap < 500 then return false end
@@ -336,13 +337,13 @@ local function SpellPositionJump(c)
 	if enemies > 2 then return false end
 	if enemies > 1 then
 		local allies = 1
-		for _, ally in ipairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+		for _, ally in ipairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
 			if ally ~= c.bot and IsValid(ally) and not ally:IsIllusion()
 				and GetUnitToLocationDistance(ally, location) <= 900 then allies = allies + 1 end
 		end
 		if enemies > allies then return false end
 	end
-	for _, tower in ipairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _, tower in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if tower ~= nil and not tower:IsNull() and tower:IsAlive() and tower:IsTower()
 			and GetUnitToLocationDistance(tower, location) <= tower:GetAttackRange() + 150 then return false end
 	end

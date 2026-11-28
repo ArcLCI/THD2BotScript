@@ -444,11 +444,8 @@ function S.Think(bot)
 	if U.Now() < (bot.THD_SagumeActionUntil or -90) then return end
 	if not U.Valid(bot) or bot:IsIllusion() or U.Busy(bot) or bot:NumQueuedActions()>0 then return end
 	if J.IsTowerEscapeActive(bot) then return end
-	local state,now=U.State(bot),U.Now()
-	local interval=state.combo and C.ACTIVE_INTERVAL or C.THINK_INTERVAL
-	if now<(state.nextThink or 0) then return end
-	state.nextThink=now+interval
-	ObserveAbilityUsageTask(bot,'sagume_combat',interval)
+	local state=U.State(bot)
+	ObserveAbilityUsageTask(bot,'sagume_combat',0)
 	local ctx=S.Context(bot)
 	if state.combo and state.combo.targetId then
 		ctx.target=nil

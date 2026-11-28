@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
@@ -291,7 +292,7 @@ function ConsiderAbilitySuwako04()
 		end
 	end
 
-	for _,npcFriend in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES))
+	for _,npcFriend in pairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES))
 		do
 			if ( npcFriend~=nil )
 			then
@@ -308,7 +309,7 @@ function ConsiderAbilitySuwako04()
 			end
 		end
 	local nDamage = 50*ability04:GetLevel()+ 80
-	for _,Enemy in pairs (GetUnitList(UNIT_LIST_ENEMY_HEROES))
+	for _,Enemy in pairs (UnitScan.Units(UNIT_LIST_ENEMY_HEROES))
 	do
 		if ( Enemy~=nil )
 		then

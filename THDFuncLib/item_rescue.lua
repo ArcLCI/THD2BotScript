@@ -99,7 +99,7 @@ function R.Select(bot,item,allies,enemies)
 		local physical,magic,witness=Pressure(ally,enemies or {})
 		local hp=ally:GetHealth()/math.max(1,ally:GetMaxHealth())
 		local missing=math.max(0,ally:GetMaxHealth()-ally:GetHealth()-Read(ally,'GetHealthRegen',0)*delay)
-		local recent=Read(ally,'WasRecentlyDamagedByAnyHero',false,2.5)
+		local recent=(ally==bot or ally:IsBot()) and ally:WasRecentlyDamagedByAnyHero(2.5)
 		local pressed=physical>0 or magic>0 or recent
 		local cleanse=name~='item_ghost_balloon' and Cleanse(ally,delay,pressed) or 0
 		local effective=math.min(heal,missing)

@@ -3,7 +3,7 @@ require(GetScriptDirectory() .. "/thd2_item_function")
 
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Utils = require(GetScriptDirectory()..'/THDFuncLib/utils')
-local Timer = require(GetScriptDirectory()..'/thd2_timer')
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local FlandreUltimate = require(GetScriptDirectory()..'/THDFuncLib/heroes/flandre/flandre_ultimate')
 local SunnyUltimate = require(GetScriptDirectory()..'/THDFuncLib/heroes/sunny/sunny_ultimate')
 local YuukaCombo = require(GetScriptDirectory()..'/THDFuncLib/heroes/yuuka/yuuka_combo')
@@ -80,11 +80,7 @@ local function HasPendingPickupConversion()
 end
 
 local function FindDroppedItemByHandle(item)
-	if item == nil then return nil end
-	for _, drop in pairs(GetDroppedItemList()) do
-		if drop ~= nil and drop.item == item then return drop end
-	end
-	return nil
+	if item ~= nil and not item:IsNull() then return UnitScan.Drops(bot).byItem[item] end
 end
 
 local function ClearDisplacedItem()
@@ -263,8 +259,8 @@ local function ScanDroppedPickupItems()
 		blockedKusanagiUntil = -90
 	end
 
-	for _, drop in pairs(GetDroppedItemList()) do
-		if drop.item ~= nil
+	for _, drop in pairs(UnitScan.Drops(bot).list) do
+		if drop.item ~= nil and not drop.item:IsNull()
 			and drop.item ~= blockedKusanagiItem
 			and PICKUP_ITEM_NAMES[drop.item:GetName()]
 			and GetPickupClaimant(drop.location) == bot
@@ -530,7 +526,6 @@ function Auxiliary.Think()
 	if FlandreUltimate.Think(bot) then return end
 	if SunnyUltimate.Think(bot) then return end
 	if CheckHighPriorityChannelAbility("ability_thdots_reisenOld03") > 0 then return end
-	if not Timer.ShouldRunBotTask(bot, 'roam_auxiliary_think', 0.25, 0.04) then return end
 	if J.CanNotUseAction(bot) then return end
 	if J.Retreat.ShouldYield(bot, J.Retreat.HIGH) then
 		pickedItem = nil

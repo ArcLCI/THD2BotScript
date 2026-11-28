@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 
 local X = {}
@@ -16,7 +17,7 @@ local BURN_TIME_BUFFER = 1.0
 local TOWER_DANGER_RANGE = 900
 local ALLY_SUPPORT_RANGE = 900
 local LOW_TOWER_DIVE_HP = 0.55
-local THINK_INTERVAL = 0.10
+local TARGET_SEARCH_INTERVAL = 0.10
 
 local IMMEDIATE_SPECIAL_TARGETS = {
 	npc_dota_phoenix_sun = true,
@@ -59,7 +60,7 @@ local function GetUnitKey(unit)
 end
 
 local function GetSafeUnitList(listType)
-	local ok, units = pcall(function() return GetUnitList(listType) end)
+	local ok, units = pcall(function() return UnitScan.Units(listType) end)
 	if ok and units ~= nil then return units end
 	return {}
 end
@@ -74,7 +75,6 @@ local function GetState(bot)
 			noTargetSince = nil,
 			lastReacquireCheckTime = -90,
 			lastOrderTime = -90,
-			lastThinkTime = -90,
 		}
 	end
 	return bot.flandreUltimateState
@@ -89,7 +89,6 @@ local function ResetState(bot)
 		noTargetSince = nil,
 		lastReacquireCheckTime = -90,
 		lastOrderTime = -90,
-		lastThinkTime = -90,
 	}
 	return bot.flandreUltimateState
 end
@@ -409,6 +408,10 @@ local function SelectTarget(bot, state)
 		state.lockedTarget = nil
 	end
 
+	-- 锁定目标逐回调复核；只有重新从全图寻找目标时才等待扫描窗口。
+	local now = DotaTime()
+	if state.lastTargetScan and now >= state.lastTargetScan and now - state.lastTargetScan < TARGET_SEARCH_INTERVAL then return nil end
+	state.lastTargetScan = now
 	local target = FindImmediateSpecialTarget(bot, state)
 	if target ~= nil then return target end
 	target = FindBestHero(bot, state)
@@ -435,7 +438,6 @@ local function TryReacquireControl(bot, state)
 	state.controlReleased = false
 	state.noTargetSince = nil
 	state.lockedTarget = target
-	state.lastThinkTime = -90
 	RememberTarget(state, target)
 	return true
 end
@@ -458,7 +460,6 @@ function X.BeginCast(bot, ability, target, reason, expectedCount)
 		lastStackCount = nil,
 		lastStackChangeTime = now,
 		lastOrderTime = -90,
-		lastThinkTime = -90,
 	}
 	RememberTarget(bot.flandreUltimateState, target)
 end
@@ -512,7 +513,6 @@ function X.SetLockedTarget(bot, target)
 	state.preferredTarget = target
 	state.controlReleased = false
 	state.noTargetSince = nil
-	state.lastThinkTime = -90
 	RememberTarget(state, target)
 	return true
 end
@@ -541,8 +541,6 @@ function X.Think(bot)
 	if J.CanNotUseAction(bot) then return true end
 
 	local now = DotaTime()
-	if now - (state.lastThinkTime or -90) < THINK_INTERVAL then return true end
-	state.lastThinkTime = now
 
 	local target = SelectTarget(bot, state)
 	if target ~= nil then

@@ -23,7 +23,7 @@ local function Observe(bot)
         s.attack,s.motion=nil,nil
         s.arenaPrimary,s.towerRiskAt,s.objectiveArena=nil,nil,nil
         s.healthSamples,s.objectiveSite,s.objectiveApproach,s.egress=nil,nil,nil,nil
-        s.inArena=false;s.noValueSince=nil;s.wait=nil;s.nextScan=-90;s.nextDecision=-90
+        s.inArena=false;s.noValueSince=nil;s.wait=nil;s.nextScan=-90
         return
     end
     local arena=S.Arena(bot)
@@ -249,7 +249,7 @@ local function FinishAttack(bot,protected)
     S.LogArenaAction(bot,'arena_attack_stop',reason,a.target)
     bot:Action_ClearActions(true);Actions.Forget(bot);Actions.NoteIssued(bot,'yasaka_attack_stop')
     if s.arenaStats then s.arenaStats.stops=s.arenaStats.stops+1 end
-    s.attack=nil;s.nextDecision=-90
+    s.attack=nil
     return true
 end
 local function UpdateArenaValue(bot,c)
@@ -915,14 +915,9 @@ function Y.Think(bot)
     local egress=EgressPlan(bot,c)
     if egress then
         -- 撤离交给持有租约的模式，英雄入口只允许已有急救路径。
-        if DotaTime()>=s.nextDecision then
-            s.nextDecision=DotaTime()+C.SCAN_INTERVAL
-            if not UseE(bot,c,true) then Items.Defensive(bot,c,false) end
-        end
+        if not UseE(bot,c,true) then Items.Defensive(bot,c,false) end
         return true
     end
-    if DotaTime()<s.nextDecision then return stopped end
-    s.nextDecision=DotaTime()+C.SCAN_INTERVAL
     if S.Arena(bot) then
         if not s.exitReason then CheckTravel(bot) end
         if s.exitReason and S.Cast(bot,bot:GetAbilityByName(C.QUIT),'R_quit_'..s.exitReason) then return true end

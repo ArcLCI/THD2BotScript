@@ -88,7 +88,7 @@ function AbilityUsageThink()
 	-- 保留原生物品回调归属；紧急中立只有发单或持有生命周期时才截断本轮。
 	if ConsiderNeutralEmergencyItems(GetBot(),nil,type(ItemUsageThink)~='function') then return end
     local npcBot = GetBot()
-    -- 咲夜大招期间需要按0.2秒技能前摇连续利用冷却重置，不能受IsBotAwake的0.25秒全局门控限制。
+    -- 咲夜大招按技能前摇和冷却重置推进连招。
     if npcBot == nil
     or not npcBot:IsAlive()
     or npcBot:IsIllusion()

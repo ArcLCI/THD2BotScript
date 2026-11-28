@@ -50,7 +50,7 @@ local function Airborne(bot)
     return bot:HasModifier('modifier_eul_cyclone') or bot:HasModifier('modifier_wind_waker')
 end
 local function Data(bot)
-    bot.THD_HinaData = bot.THD_HinaData or {nextScan=-90, retryAt=-90, nextOrdinary=-90}
+    bot.THD_HinaData = bot.THD_HinaData or {nextScan=-90, retryAt=-90}
     return bot.THD_HinaData
 end
 local function Log(bot, event, reason)
@@ -2195,8 +2195,7 @@ function H.Ordinary(bot)
     if not H.IsHero(bot) or not bot:IsAlive() or Disabled(bot) or Busy(bot) or Actions.Protected(bot) then return false end
     ObserveTrinity(bot)
     local d,now=Data(bot),DotaTime()
-    if now<d.nextOrdinary or now<(d.orderUntil or -90) then return true end
-    d.nextOrdinary=now+Config.SCAN_INTERVAL
+    if now<(d.orderUntil or -90) then return true end
     local q=Survey(bot)
     if Trinity(bot,q,'ordinary') or RescueItem(bot,q) or Shield(bot,q,true) then return true end
     if H.GetDesire(bot)>0 then return true end

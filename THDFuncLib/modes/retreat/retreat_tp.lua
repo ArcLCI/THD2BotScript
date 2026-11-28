@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 -- 只判定回泉 TP 的使用场景，不下移动指令，也不接管撤退模式。
 local TP = {}
 local Teleport = require(GetScriptDirectory()..'/THDFuncLib/teleport')
@@ -15,7 +16,7 @@ end
 
 local function HasApproachingEnemy(bot, channelWindow)
 	-- 自定义技能不能按原版英雄槽位推断；保守留出技能距离和完整读条期间的接近距离。
-	for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if enemy ~= nil and not enemy:IsNull() and enemy:CanBeSeen() and enemy:IsAlive() then
 			local range = math.max(ENEMY_APPROACH_RANGE, enemy:GetAttackRange() + 200)
 			local speed = math.max(UNSEEN_ENEMY_SPEED, enemy:GetCurrentMovementSpeed())
@@ -41,7 +42,7 @@ local function HasApproachingEnemy(bot, channelWindow)
 	return false
 end
 
-local function IsChannelSiteSafe(bot, channelWindow)
+function TP.IsChannelSiteSafe(bot, channelWindow)
 	if bot:WasRecentlyDamagedByAnyHero(DAMAGE_QUIET_TIME)
 	or bot:WasRecentlyDamagedByTower(2.0)
 	or bot:WasRecentlyDamagedByCreep(DAMAGE_QUIET_TIME) then
@@ -106,7 +107,7 @@ function TP.Consider(bot, item, isRetreating, minTPDistance)
 	elseif hp > 0.5 or (hp > 0.45 and mp > 0.12) then rejection = 'resources_above_threshold'
 	elseif state.healthLossAt ~= nil and now - state.healthLossAt < DAMAGE_QUIET_TIME then rejection = 'recent_health_loss'
 	else
-		local safe, reason = IsChannelSiteSafe(bot, channelWindow)
+		local safe, reason = TP.IsChannelSiteSafe(bot, channelWindow)
 		if not safe then rejection = reason end
 	end
 	if rejection ~= nil then

@@ -8,7 +8,7 @@ local function Run(origin)
     if not Kaguya.IsHero(bot) then return end
     Kaguya.Observe(bot)
     if not bot:IsAlive() then return end
-    -- 已持有Q的反馈先于通用0.25秒节流；三个回调只推进同一记录，不重复下单。
+    -- 优先推进已持有的 Q；三个回调只推进同一记录，不重复下单。
     if Kaguya.UpdateQ(bot,origin) then return end
     if Kaguya.Protected(bot) or Actions.Protected(bot) then return end
     if lastThink==DotaTime() then return end

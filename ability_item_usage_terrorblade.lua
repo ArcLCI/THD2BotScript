@@ -582,8 +582,45 @@ local function CountVisibleFarmUnits(bot, units)
 	return count
 end
 
+-- Farm 提供短时速清意图；技能入口仍负责战斗优先级、可见目标和实际施放。
+local function TryFastWaveE(bot, ability, farm)
+    local wave=farm.waveLog
+    if not wave or farm.rush.wave~=wave.start or GetMP(bot)<0.55 then return false end
+    local radius=2*ability:GetSpecialValueInt('radius')
+    local raw=2*ability:GetSpecialValueInt('damage')
+    local count,kills,saved=0,0,0
+    for unit in pairs(farm.seen) do
+        if IsValidVisibleEnemyUnit(bot,unit) and not unit:IsMagicImmune() and not unit:IsAttackImmune()
+            and GetUnitToUnitDistance(bot,unit)<=radius then
+            local hp=unit:GetHealth()
+            local damage=unit:GetActualIncomingDamage(raw,DAMAGE_TYPE_MAGICAL)
+            local hit=math.max(1,unit:GetActualIncomingDamage(bot:GetAttackDamage(),DAMAGE_TYPE_PHYSICAL))
+            count=count+1
+            if hp<=damage then kills=kills+1 end
+            saved=saved+math.ceil(hp/hit)-math.ceil(math.max(0,hp-damage)/hit)
+        end
+    end
+    if count>=2 and (kills>=2 or (count>=3 and saved*bot:GetSecondsPerAttack()>=2)) then
+        wave.eAt,wave.eCount,wave.eKills=DotaTime(),count,kills
+        return UseAbility(bot,ability)
+    end
+    return false
+end
+
 local function TryUseChen03Farm(bot, ability03, reserveEnemies)
 	if not IsCastable(ability03) then return false end
+    local farm=bot.thdOrangeFarm
+    if farm and farm.rush and farm.rush.untilAt>=DotaTime() then
+        return #reserveEnemies==0 and TryFastWaveE(bot,ability03,farm)
+    end
+    -- 首野补预算用到了E时，只在本趟真正执行、同一只野怪进入震击范围后兑现。
+    local trip=farm and farm.trip
+    local target=trip and trip.eTarget
+    if trip and not trip.paused and not trip.returning and bot:GetActiveMode()==BOT_MODE_FARM
+        and #reserveEnemies==0 and GetMP(bot)>=0.55 and target and IsValidVisibleEnemyUnit(bot,target)
+        and not target:IsMagicImmune() and GetUnitToUnitDistance(bot,target)<=2*ability03:GetSpecialValueInt('radius') then
+        return UseAbility(bot,ability03)
+    end
 	local laneCount = CountVisibleFarmUnits(bot, SafeCall(bot, "GetNearbyLaneCreeps", {}, CHEN03_COMBAT_RADIUS, true))
 	local neutralCount = CountVisibleFarmUnits(bot, SafeCall(bot, "GetNearbyNeutralCreeps", {}, CHEN03_COMBAT_RADIUS))
 	if ShouldUseChen03Farm(laneCount, neutralCount, GetMP(bot), #reserveEnemies) then

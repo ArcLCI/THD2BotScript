@@ -8,15 +8,13 @@ local EvaluationBuild=require(GetScriptDirectory()..'/THDFuncLib/acceptance_buil
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
 local J = require( GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Timer = require(GetScriptDirectory()..'/thd2_timer')
-local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 
 
 local Defend = {}
 local objectiveHistory = {}
 local currentTime = DotaTime()
 local maxDesire = 0.98
-local DEFEND_DESIRE_CACHE_INTERVAL = 1.5
-local DEFEND_DESIRE_STAGGER_INTERVAL = 0.14
+local DEFEND_DESIRE_CACHE_INTERVAL = 0.10 -- 保留原实际欲望缓存周期。
 local DEFEND_DEBUG_INTERVAL = 3.0
 local LANE_MODE_DEBUG = false -- 验证期间输出三路守塔欲望，确认后可关闭。
 -- 基地预警覆盖兵营后的接近段；仍按最近存活建筑归属，避免近身圈在攻击间隙丢压。
@@ -196,6 +194,18 @@ local function GetDefenseObjectives(team)
 		end
 		return result
 	end)
+end
+
+function Defend.CanPauseTravelForRune(bot,lane)
+	-- 本路塔受攻时，赶路者仍可在脚下拾取一次；基地受攻和已到位的防守动作优先。
+	if bot.THD_KeineSiege then return false end
+	local world=GetDefenseObjectives(bot:GetTeam())
+	for _,objective in ipairs(world.objectives) do
+		if not objective.lane and (objective.directPressure>0 or objective.recentLoss) then return false end
+	end
+	local state=bot.THD_BuildingDefense and bot.THD_BuildingDefense[lane]
+	return not state or not state.planValid or DotaTime()-(state.observedAt or -90)>1
+		or state.phase=='approach' or state.phase=='observe'
 end
 
 local function IsGlyphController(bot)
@@ -1135,7 +1145,7 @@ local function ComputeModeDesire(bot, lane)
 	-- 三路必须各自先完成原始欲望计算，避免首个被查询的模式阻断另外两路。
 	return Timer.GetOrComputeBotLane('DefendDesire', bot, lane, DEFEND_DESIRE_CACHE_INTERVAL, function()
 		return Defend.ComputeDefendDesire(bot, lane)
-	end, DEFEND_DESIRE_STAGGER_INTERVAL)
+	end)
 end
 
 local function TaskName(lane) return 'defend_'..tostring(lane) end
@@ -1463,7 +1473,6 @@ end
 
 function Defend.DefendThink(bot, lane)
 	if ExecutionConfig.CUSTOM_DEFEND_ENABLED == false then return end
-	if not Timer.ShouldRunBotTask(bot, 'defend_think_'..tostring(lane), 0.25, 0.03) then return end
 	if ExecutionConfig.DefendEnabled(bot) then BuildingDefense.Think(bot,lane);return end
 	-- 施法前摇、持续施法、物品确认及既有逃生动作先完成，交接不清动作队列。
 	if J.CanNotUseAction(bot) then

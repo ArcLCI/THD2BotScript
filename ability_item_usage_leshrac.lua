@@ -5,7 +5,6 @@ local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Consumables = require(GetScriptDirectory()..'/THDFuncLib/consumable_inventory')
 local ResourceItems = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/map_resource_items')
 local Trace = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
-local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 local Combat = require(GetScriptDirectory()..'/THDFuncLib/heroes/lilywhite/lily_combat')
 local Spells = require(GetScriptDirectory()..'/THDFuncLib/heroes/lilywhite/lily_spells')
 local Items = require(GetScriptDirectory()..'/THDFuncLib/heroes/lilywhite/lily_items')
@@ -50,7 +49,6 @@ function AbilityUsageThink()
     end
     if not bot:IsAlive() or J.CanNotUseAction(bot) or bot:IsHexed() then return end
     if ConsiderNeutralEmergencyItems(bot,nil,type(ItemUsageThink)~='function') then return end
-    if not Scheduler.ShouldRunBotTask(bot,'lilywhite_r2',0.25,0.03) then return end
     local escaping=Position.IsEscaping(bot)
     -- 撤离中不自行打破刚取得的隐身。保留原生物品、TP与移动回调的归属。
     if (escaping or J.IsRetreating(bot)) and (bot:HasModifier('modifier_item_shanbibu_active_delay') or bot:IsInvisible()) then return end

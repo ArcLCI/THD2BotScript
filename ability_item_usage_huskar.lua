@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
@@ -204,7 +205,7 @@ function ConsiderAbilityMinoriko01()
 	else
 		local boxAbility = npcBot:GetAbilityByName('ability_thdots_minoriko02')
 		local boxRadius = boxAbility ~= nil and boxAbility:GetSpecialValueFloat('aura_radius') or 500
-		for _,allyUnit in pairs(GetUnitList(UNIT_LIST_ALLIES))
+		for _,allyUnit in pairs(UnitScan.Units(UNIT_LIST_ALLIES, 'npc_thdots_unit_minoriko02_box'))
 		do
 			if allyUnit:GetUnitName() == "npc_thdots_unit_minoriko02_box" then
 				-- 以箱子实际伤害圈和追踪弹到达时刻计数，不能用 Bot 周围的人数代替。

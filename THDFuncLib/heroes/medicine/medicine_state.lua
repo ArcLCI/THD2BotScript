@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 -- 梅蒂欣：一个决策入口；只保护已下单的前摇，不把毒场/反伤/狂乱持续期变成模式锁。
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Control=require(GetScriptDirectory()..'/THDFuncLib/control_advice')
@@ -24,7 +25,7 @@ local function HP(u) return u:GetHealth()/math.max(1,u:GetMaxHealth()) end
 local function Valid(u) return Actions.ValidTarget(u) end
 local function Copy(p) return Vector(p.x,p.y,p.z) end
 local function State(bot)
-    bot.THD_Medicine=bot.THD_Medicine or {retry={},nextDecision=-90}
+    bot.THD_Medicine=bot.THD_Medicine or {retry={}}
     return bot.THD_Medicine
 end
 function M.IsHero(bot) return bot~=nil and bot==GetBot() and bot:GetUnitName()=='npc_dota_hero_viper' end
@@ -165,7 +166,7 @@ local function Context(bot)
         or mode==BOT_MODE_PUSH_TOWER_BOT or mode==BOT_MODE_DEFEND_TOWER_TOP
         or mode==BOT_MODE_DEFEND_TOWER_MID or mode==BOT_MODE_DEFEND_TOWER_BOT
     -- 每次决策只读一次可见英雄表；R受害者的1200范围不滥用受限的GetNearbyHeroes。
-    for _,u in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+    for _,u in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
         if Enemy(bot,u) then
             c.visible[#c.visible+1]=u
             local d=GetUnitToUnitDistance(bot,u)
@@ -607,8 +608,6 @@ function M.Think(bot)
     if M.Observe(bot) then return true end
     if not bot:IsAlive() then return true end
     if M.Protected(bot) or Actions.Protected(bot) or bot:IsStunned() or bot:IsHexed() then return true end
-    if Now()<s.nextDecision then return false end
-    s.nextDecision=Now()+0.12
     local q=bot:GetAbilityByName(Q)
     if q and q:GetAutoCastState() then q:ToggleAutoCast() end
     local c=Context(bot)

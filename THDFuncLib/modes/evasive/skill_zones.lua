@@ -138,10 +138,18 @@ function Zones.Get(bot)
 end
 -- Clown由原生软成本/目标准入和一次短出口处理，不能再进入旧Evasive执行器。
 function Zones.GetLegacy(bot)
-	local result={}
+	local result,now={},Now()
+	local moving
 	for _,zone in ipairs(Zones.Get(bot)) do
 		local profile=Effects.Get(zone.abilityId)
-		if not (profile and profile.pathOnly) then table.insert(result,zone) end
+		local nativeMoving=false
+		if zone.impactAt and zone.impactAt>now and not bot.THD_SkillEscapeActive and type(_G.__THDSkillPathBurstOwnerR1)=='function'
+		and bot:GetActiveMode()~=BOT_MODE_EVASIVE_MANEUVERS then
+			if moving==nil then moving=Safe(false,function() local v=bot:GetVelocity();return v.x*v.x+v.y*v.y>16*16 end) end
+			local id=tonumber(string.match(zone.key,':(%d+)$'))
+			if moving and id then nativeMoving=Safe(false,function() return _G.__THDSkillPathBurstOwnerR1(id)==1 end) end
+		end
+		if not nativeMoving and not (profile and profile.pathOnly) and (not zone.impactAt or zone.impactAt>now) then table.insert(result,zone) end
 	end
 	-- 早苗使用独立开关；原生发布仍读取未过滤的Get，Clown的pathOnly过滤保持。
 	if Zones.SANAE_LEGACY_AVOIDANCE_ENABLED then

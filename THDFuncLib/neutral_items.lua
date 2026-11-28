@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 -- 处理器只返回动作建议；英雄扩展、普通与紧急入口共用此处的合法性检查和唯一发单点。
 local N = {PASS='PASS',HOLD='HOLD',ACTION='ACTION'}
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
@@ -197,7 +198,7 @@ end
 local function MovementEnemies(c)
     if not c.movementEnemies then
         c.movementEnemies={}
-        for _,enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+        for _,enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
             if Visible(enemy) and enemy:GetTeam()~=c.bot:GetTeam() and enemy:IsHero()
                 and not J.IsSuspiciousIllusion(enemy) then c.movementEnemies[#c.movementEnemies+1]=enemy end
         end
@@ -237,8 +238,8 @@ end
 local function PowerAt(c,point,target)
     local previous=c.movementPowerPoint
     if not previous or previous.x~=point.x or previous.y~=point.y or previous.z~=point.z or c.movementPowerTarget~=target then
-        c.movementAllies=c.movementAllies or GetUnitList(UNIT_LIST_ALLIED_HEROES)
-        c.movementBuildings=c.movementBuildings or GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
+        c.movementAllies=c.movementAllies or UnitScan.Units(UNIT_LIST_ALLIED_HEROES)
+        c.movementBuildings=c.movementBuildings or UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)
         c.movementPower=CombatEstimation.CompareAt(c.bot,point,target,c.movementAllies,MovementEnemies(c),c.movementBuildings)
         c.movementPowerPoint=point;c.movementPowerTarget=target
     end
@@ -287,6 +288,16 @@ local function CanMovementOffense(c,point,stops,travel)
     if not target then MovementLog(c,false,'no_visible_target',point);return false end
     local intent,reason=Mobility.Landing(c.bot,target,point,MovementRole(c),MovementEnemies(c),stops)
     if not intent then MovementLog(c,false,reason,point);return false end
+    -- 秦心中立追击与Q共用落点门槛，防止TP后图腾绕过英雄自身的塔圈/人数/血量检查。
+    if c.bot:GetUnitName()=='npc_dota_hero_legion_commander' then
+        local Kokoro=require(GetScriptDirectory()..'/THDFuncLib/heroes/kokoro/kokoro_common')
+        local context=Kokoro.Context(c.bot)
+        for _,landing in ipairs(stops or {point}) do
+            if not Kokoro.SafePoint(c.bot,context,landing,false) then
+                MovementLog(c,false,'kokoro_unsafe_entry',point);return false
+            end
+        end
+    end
     -- 三件装备共用一个战术门槛；后排站位是用途要求，不再叠加进攻人数或塔禁入。
     local power=PowerAt(c,point,target)
     if power.ratio<0.90 then MovementLog(c,false,'power_ratio',point,power,intent);return false end
@@ -312,7 +323,7 @@ local function MovementDanger(c,point)
     for _,enemy in ipairs(MovementEnemies(c)) do
         if GetUnitToLocationDistance(enemy,point)<650 then danger=danger+1 end
     end
-    c.movementBuildings=c.movementBuildings or GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
+    c.movementBuildings=c.movementBuildings or UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)
     for _,tower in pairs(c.movementBuildings) do
         if Visible(tower) and tower:IsTower() and GetUnitToLocationDistance(tower,point)<tower:GetAttackRange()+150 then danger=danger+2 end
     end

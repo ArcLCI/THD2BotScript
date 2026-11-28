@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
@@ -208,7 +209,7 @@ function ConsiderAbilityTenshi04()
 
 	local nDamage = 100*ability04:GetLevel()+50
 
-	for _,Enemy in pairs (GetUnitList(UNIT_LIST_ENEMY_HEROES))
+	for _,Enemy in pairs (UnitScan.Units(UNIT_LIST_ENEMY_HEROES))
 	do
 		-- 二次伤害估算也只能以真身候选为收割目标，保留原有伤害模型。
 		if ( IsEnemyHeroCandidate(Enemy, npcBot) and CanCastTenshi04OnTarget(Enemy) )

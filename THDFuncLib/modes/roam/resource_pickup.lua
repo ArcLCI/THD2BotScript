@@ -8,6 +8,7 @@ local Geometry=require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidanc
 local Strategy=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/base_threat')
 local J=require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local NativeProgress=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_push_progress')
+local UnitScan=require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local P={}
 local allowed={item_roshans_banner=true,item_magic_mushroom=true}
 local states=setmetatable({}, {__mode='k'})
@@ -45,9 +46,6 @@ local function Eligible(bot)
 	local base=Strategy.GetBaseThreatSnapshot(nil,bot)
 	return not (base and base.hardEmergency) and #(J.GetNearbyHeroes(bot,1200,true,BOT_MODE_NONE) or {})==0
 end
-local function Find(handle)
-	for _,drop in pairs(GetDroppedItemList()) do if drop.item==handle then return drop end end
-end
 local function Log(bot,task,event,reason,origin)
 	if Config.DEBUG then print(string.format('[BOT][ResourcePickup] run=%s time=%.3f pid=%s event=%s item=%s key=%s reason=%s deadline=%.3f schema=2 team=%s origin=%s task_generation=%s',
 		Config.RUN_ID,DotaTime(),bot:GetPlayerID(),event,task.itemName,task.key,reason,task.deadline,
@@ -66,7 +64,7 @@ function P.Prepare(bot)
 	if now<state.nextSearch or not Room(bot) then return nil end
 	state.nextSearch=now+1
 	local best,range
-	for _,drop in pairs(GetDroppedItemList()) do
+	for _,drop in pairs(UnitScan.Drops(bot).list) do
 		local item=drop.item
 		if item and not item:IsNull() and allowed[item:GetName()] and drop.location and IsLocationVisible(drop.location)
 			and (not drop.owner or drop.owner==bot) and CanPickUp(bot,item:GetName()) then
@@ -107,7 +105,7 @@ function P.Execute(bot,task)
 	if completion then return completion end
 	if Actions.Protected(bot) then return {status='PROTECTED',reason='protected_lifecycle'} end
 	if not Eligible(bot) then return {status='INVALID',reason='resource_pickup_unsafe'} end
-	local drop=Find(task.item)
+	local drop=task.item and not task.item:IsNull() and UnitScan.Drops(bot).byItem[task.item]
 	if not drop then return {status='COMPLETE',reason='resource_drop_gone_unattributed'} end
 	if not Room(bot) then return {status='INVALID',reason='resource_inventory_full'} end
 	if task.pickupAt then

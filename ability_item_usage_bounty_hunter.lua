@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -41,7 +42,7 @@ end
 
 local function GetVisibleEnemyHeroes()
 	local enemies = {}
-	for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if IsValidEnemyHero(enemy) then
 			table.insert(enemies, enemy)
 		end
@@ -67,26 +68,52 @@ local function GetProperEnemyHero(bot)
 	return nil
 end
 
+local heroCluster
+
+local function CountAt(enemies, point, radius)
+	local count = 0
+	for _, enemy in ipairs(enemies) do
+		if GetUnitToLocationDistance(enemy, point) <= radius then count = count + 1 end
+	end
+	return count
+end
+
 local function GetBestHeroCluster(enemies, radius, castPoint)
-	local bestLocation = nil
-	local bestCount = 0
-	for _, candidate in pairs(enemies) do
-		local location = candidate:GetExtrapolatedLocation(castPoint)
-		local count = 0
-		for _, enemy in pairs(enemies) do
-			if GetUnitToLocationDistance(enemy, location) <= radius then
-				count = count + 1
+	local now = GameTime()
+	-- 全图英雄聚类只周期性搜索新中心，其余回调按当前预测落点和名单复核。
+	if heroCluster and now >= heroCluster.at and now - heroCluster.at < 0.20 then
+		for _, enemy in ipairs(enemies) do
+			if enemy == heroCluster.target then
+				local point = enemy:GetExtrapolatedLocation(castPoint)
+				return CountAt(enemies, point, radius), point
 			end
 		end
+		return 0, nil
+	end
+	local bestCount, bestLocation = 0, nil
+	heroCluster = {at=now}
+	for _, enemy in ipairs(enemies) do
+		local point = enemy:GetExtrapolatedLocation(castPoint)
+		local count = CountAt(enemies, point, radius)
 		if count > bestCount then
-			bestCount = count
-			bestLocation = location
+			bestCount, bestLocation, heroCluster.target = count, point, enemy
 		end
 	end
 	return bestCount, bestLocation
 end
 
+local creepCluster
+
 local function GetBestCreepCluster(radius)
+	local now = GameTime()
+	if creepCluster and now >= creepCluster.at and now - creepCluster.at < 0.25 and creepCluster.radius == radius then
+		local count = 0
+		for _, creep in ipairs(creepCluster.members) do
+			if IsValidVisibleUnit(creep) and creep:GetTeam() ~= GetTeam()
+			and GetUnitToLocationDistance(creep, creepCluster.point) <= radius then count = count + 1 end
+		end
+		return count, creepCluster.point
+	end
 	local creeps = {}
 	for _, creep in pairs(GetUnitList(UNIT_LIST_ENEMY_CREEPS)) do
 		if IsValidVisibleUnit(creep) and creep:IsCreep() then
@@ -109,12 +136,21 @@ local function GetBestCreepCluster(radius)
 			bestLocation = location
 		end
 	end
+	-- 全图兵线聚类只在刷新时做两两比较。期间只复核获选圈内的可见兵，空圈同样限频。
+	creepCluster = {at=now, radius=radius, point=bestLocation, members={}}
+	if bestLocation then
+		for _, creep in ipairs(creeps) do
+			if GetUnitToLocationDistance(creep, bestLocation) <= radius then
+				creepCluster.members[#creepCluster.members + 1] = creep
+			end
+		end
+	end
 	return bestCount, bestLocation
 end
 
 local function GetAliveWolves()
 	local wolves = {}
-	for _, unit in pairs(GetUnitList(UNIT_LIST_ALLIES)) do
+	for _, unit in pairs(UnitScan.Units(UNIT_LIST_ALLIES, WOLF_UNIT_NAME)) do
 		if IsValidVisibleUnit(unit) and unit:GetUnitName() == WOLF_UNIT_NAME then
 			table.insert(wolves, unit)
 		end

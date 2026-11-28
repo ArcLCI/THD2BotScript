@@ -43,7 +43,7 @@ function S.BlockForExternalControl(bot)
             bot:GetTeam(),s.pending and s.pending.kind or 'none',tostring(s.chain~=nil)))
         s.pending,s.chain,s.plan,s.lease,s.completedKey=nil,nil,nil,nil,nil
         s.context,s.flag,s.rescueRetry,s.flagUnavailable=nil,nil,nil,nil
-        s.health={};s.nextScan=-90;s.nextFlagScan=-90;s.nextDecision=-90
+        s.health={};s.nextScan=-90;s.nextFlagScan=-90
         local active=Tasks.Active(bot,'roam')
         if active and active.provider=='ran_support' then
             Tasks.ReleaseExecution(bot,'roam','ran_medicine_control')
@@ -608,9 +608,7 @@ function S.Think(bot,roamTask)
     if AdvanceChain(bot) then return true end
     if s.lastCastAt==DotaTime() or Actions.Protected(bot) then return true end
     if bot:IsStunned() or bot:IsHexed() or bot:IsNightmared() then return false end
-    -- 快速入口只收确认；候选、弹射邻居与落点计算每0.2秒共用一次预算。
-    if DotaTime()<(s.nextDecision or -90) then return false end
-    s.nextDecision=DotaTime()+0.2
+    -- 复用最近的周边扫描，按当前技能和施法保护判断行动。
     local c=Context(bot)
     if UseEx(bot,c) or RescueItems(bot,c) or UseR(bot,c) then return true end
     if MobilityItems(bot,c) then return true end

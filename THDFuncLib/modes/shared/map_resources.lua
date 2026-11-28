@@ -109,6 +109,8 @@ function M.CanTry(bot,kind,index,observation)
 		if M.WisdomConsumed(bot,index,observation) then return false,'wisdom_batch_consumed' end
 		-- 失败退避只属于提交时的符点和批次，不封住下一次刷新或另一个点。
 		if old and (old.batch~=M.WisdomBatch() or not observation or old.identity~=observation.identity) then old=nil end
+		-- 推线只打断未知点的探查；队伍新近看见同一泉可领时，按正常领取条件重新评估。
+		if old and old.reason=='wisdom_scout_yielded_to_push' and observation.state=='ready' then old=nil end
 	end
 	if old and DotaTime()<old.untilAt then return false,'resource_retry_deferred' end
 	return true

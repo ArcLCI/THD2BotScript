@@ -166,8 +166,7 @@ end
 
 function C.RecallThink(bot)
 	local state = bot.THD_SeigaRecall
-	if state == nil or DotaTime() < (state.nextCheck or -90) then return end
-	state.nextCheck = DotaTime()+0.2
+	if state == nil then return end
 	local targetValid = ValidRecallTarget(bot, state.target)
 	if targetValid and RecallLandingSafe(bot, state.target, Space.Read(bot)) then return end
 	local recall = bot:GetAbilityByName(R)

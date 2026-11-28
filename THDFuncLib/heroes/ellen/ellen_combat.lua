@@ -45,7 +45,7 @@ function M.IsHero(bot)
         and bot:GetUnitName()=='npc_dota_hero_arc_warden' and bot:GetAbilityByName(E)~=nil
 end
 local function State(bot)
-    bot.THD_Ellen=bot.THD_Ellen or {records={},nextScan=-90,nextThink=-90,nextOrb=-90,
+    bot.THD_Ellen=bot.THD_Ellen or {records={},nextScan=-90,nextCast=-90,nextOrb=-90,
         lastCast=-90,lastMove=-90,retryAt=-90}
     return bot.THD_Ellen
 end
@@ -511,10 +511,10 @@ end
 local function Issue(bot,s,c)
     if not c or M.Protected(bot) or Actions.Protected(bot) or not CanSpend(bot,c.ability,true) then return false end
     local now,a=DotaTime(),c.ability
-    if now<s.nextThink then return false end
+    if now<s.nextCast then return false end
     if c.target and not Magic(bot,c.target) then return false end
     if c.location and Dist(bot:GetLocation(),c.location)>a:GetCastRange()-10 then return false end
-    s.nextThink=now+0.12
+    s.nextCast=now+0.12
     c.handle=a;c.cooldown=a:GetCooldownTimeRemaining();c.untilAt=now+math.max(0.22,a:GetCastPoint()+0.18)
     if c.spacing then
         c.spacingTravel=s.spacingShot and Dist(bot:GetLocation(),s.spacingShot.spacingOrigin) or -1
@@ -727,10 +727,9 @@ function M.Run(bot)
         return true
     end
     local s=State(bot)
-    if DotaTime()<s.nextThink or bot:IsStunned() or bot:IsHexed() then return false end
+    if bot:IsStunned() or bot:IsHexed() then return false end
     local plan=Decision(bot,s)
     if Issue(bot,s,plan.candidate) then return true end
-    s.nextThink=DotaTime()+0.08
     return false
 end
 function M.GetDesire(bot)

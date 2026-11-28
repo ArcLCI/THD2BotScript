@@ -1,10 +1,8 @@
--- 原生推进常驻，仅在THD建筑保护条件成立时短时否决评分；不注册Think。
+-- 保留原生推进执行；仅在建筑保护、回防或本队转线时否决本路评分。
 local Config=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
+local Guard=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_push_guard')
 GetDesire,Think,OnStart,OnEnd=nil,nil,nil,nil
-if Config.NATIVE_PUSH_THD_PROTECTION then
-    local Guard=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/native_push_guard')
-    function GetDesire() return Guard.Desire(GetBot(),LANE_MID) end
-end
+function GetDesire() return Guard.Desire(GetBot(),LANE_MID) end
 local bot=GetBot()
 if bot and bot:IsHero() and not bot:IsIllusion() then
     print('[BOT][NativePush] run='..Config.RUN_ID..' lane=mid pid='..bot:GetPlayerID()

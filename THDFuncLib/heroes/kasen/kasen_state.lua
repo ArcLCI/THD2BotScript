@@ -115,19 +115,27 @@ end
 
 local function Context(bot)
 	local now = DotaTime()
-	-- 只在同帧复用句柄，紧急/普通路径共享一次有界扫描，不延用0.12秒公共候选缓存。
+	-- 周边名单按原紧急扫描间隔刷新；每次决策以当前可见性、距离及控制状态复核。
 	if bot.THD_KasenContext ~= nil and bot.THD_KasenContext.at == now then return bot.THD_KasenContext end
+	local roster = bot.THD_KasenRoster
+	if not roster or now < roster.at or now - roster.at >= 0.10 then
+		roster = {at=now, enemies=bot:GetNearbyHeroes(1600, true, BOT_MODE_NONE),
+			allies=bot:GetNearbyHeroes(1200, false, BOT_MODE_NONE)}
+		bot.THD_KasenRoster = roster
+		bot.THD_KasenRosterRefreshes = (bot.THD_KasenRosterRefreshes or 0) + 1
+	end
 	local c = {enemies={}, allies={}, localEnemies=0, localAllies=1, nearest=math.huge}
-	for _, unit in pairs(bot:GetNearbyHeroes(1600, true, BOT_MODE_NONE)) do
-		if Valid(bot, unit) and not J.IsSuspiciousIllusion(unit) then
+	for _, unit in pairs(roster.enemies) do
+		if Valid(bot, unit) and GetUnitToUnitDistance(bot, unit) <= 1600 and not J.IsSuspiciousIllusion(unit) then
 			table.insert(c.enemies, unit)
 			local distance = GetUnitToUnitDistance(bot, unit)
 			if distance < c.nearest then c.nearest, c.target = distance, unit end
 			if distance <= 1000 then c.localEnemies = c.localEnemies + 1 end
 		end
 	end
-	for _, ally in pairs(bot:GetNearbyHeroes(1200, false, BOT_MODE_NONE)) do
-		if ally ~= bot and not ally:IsNull() and ally:IsAlive() and not ally:IsIllusion() then
+	for _, ally in pairs(roster.allies) do
+		if ally ~= bot and not ally:IsNull() and ally:CanBeSeen() and ally:IsAlive()
+		and ally:GetTeam() == bot:GetTeam() and GetUnitToUnitDistance(bot, ally) <= 1200 and not ally:IsIllusion() then
 			table.insert(c.allies, ally)
 			if GetUnitToUnitDistance(bot, ally) <= 1000 then c.localAllies = c.localAllies + 1 end
 		end
@@ -894,11 +902,9 @@ function K.Consider(bot)
 	or J.CanNotUseAction(bot) or SkillMovement.IsActive(bot) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:629") end; return true end
 	if Consumables.IsCastConfirmationPending(bot) or DotaTime() < (bot.THD_KasenInventoryUntil or -90) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:630") end; return true end
 	local now = DotaTime()
-	local urgentDue = now >= (bot.THD_KasenNextUrgent or -90)
-	local normalDue = state == nil and now >= (bot.THD_KasenNextScan or -90) and now >= (bot.THD_KasenRetry or -90)
+	local normalDue = state == nil and now >= (bot.THD_KasenRetry or -90)
 	local wait = bot.THD_KasenControlWait
 	local chainDue = state == nil and wait ~= nil and now >= wait.nextCheck
-	if not urgentDue and not normalDue and not chainDue then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:634") end; return state ~= nil end
 	local c, form = Context(bot), K.Form(bot)
 	if wait ~= nil then
 		local enemy = FindTarget(c, wait.request.targetID)
@@ -963,21 +969,18 @@ function K.Consider(bot)
 		bot.THD_KasenFollowup = nil
 		return selected
 	end
-	if urgentDue then
-		bot.THD_KasenNextUrgent = now + 0.10
-		stats.urgent = stats.urgent + 1
-		-- 紧急切回确认后，在同一快速路径接控制，不等普通决策/动作后的退避窗口。
-		if state == nil and TryFollowup(true) then return true end
-		-- 已有紧急候选保留原plannedAt，不靠反复替换延长0.5秒接管期限。
-		if (state == nil or not state.emergency) and Emergency(bot, c, Cast) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:671") end; return true end
-	end
+	stats.urgent = stats.urgent + 1
+	-- 紧急切回确认后，在同一快速路径接控制，不等普通决策/动作后的退避窗口。
+	if state == nil and TryFollowup(true) then return true end
+	-- 已有紧急候选保留原plannedAt，不靠反复替换延长0.5秒接管期限。
+	if (state == nil or not state.emergency) and Emergency(bot, c, Cast) then if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "Consider", "THDFuncLib/heroes/kasen/kasen_state.lua:K.Consider:671") end; return true end
 	if state ~= nil then return true end
 	if chainDue or normalDue then c.combat = J.IsGoingOnSomeone(bot) or J.IsInTeamFight(bot, 1200) or c.pressure end
 	if bot.THD_KasenControlWait ~= nil and c.combat == false and not c.laning then ForgetControlWait(bot, 'combat_ended') end
 	-- 已确认的接续先完成；其余主动开战/对线增益排在普通Q/R、形态准备和物品之前。
 	if normalDue and bot.THD_KasenFollowup == nil and TryGaze(bot, c, Cast, false) then return true end
 	if chainDue and bot.THD_KasenControlWait ~= nil then
-		-- 只复核这一条已知尾段意图；普通0.20秒、紧急0.10秒扫描频率保持原值。
+		-- 只复核这一条已知尾段意图。
 		local request = bot.THD_KasenControlWait.request
 		-- 即时可用时仍按英雄原有R/Q优先级选招，W可凭较早的弹道窗口安排复查。
 		local control = EvaluateNormalControl(bot, c, FindTarget(c, request.targetID))
@@ -986,10 +989,10 @@ function K.Consider(bot)
 		if rejected ~= 'control_defer' then ForgetControlWait(bot, rejected or 'wait_invalid') end
 	end
 	if not normalDue then return false end
-	bot.THD_KasenNextScan = now + 0.20
 	stats.normal = stats.normal + 1
 	if now >= stats.nextLog then
-		K.Log(bot, 'scan_counts', 'interval', nil, {}, string.format('urgent_scans=%d normal_scans=%d window_s=%.2f',stats.urgent,stats.normal,now-stats.startedAt))
+		K.Log(bot, 'scan_counts', 'interval', nil, {}, string.format('roster_refreshes=%d urgent_evaluations=%d normal_evaluations=%d window_s=%.2f',bot.THD_KasenRosterRefreshes or 0,stats.urgent,stats.normal,now-stats.startedAt))
+		bot.THD_KasenRosterRefreshes = 0
 		stats.urgent, stats.normal, stats.startedAt, stats.nextLog = 0, 0, now, now+15
 	end
 	local target = c.target

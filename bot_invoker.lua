@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/bot_generic")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -69,7 +70,7 @@ local function IsUnderEnemyTower(unit, target)
 end
 
 local function IsLocationUnderEnemyTower(location)
-	for _, tower in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS) or {}) do
+	for _, tower in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS) or {}) do
 		if IsValidUnit(tower)
 		and tower:IsTower()
 		and GetUnitToLocationDistance(tower, location) <= 850

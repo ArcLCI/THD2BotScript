@@ -8,13 +8,13 @@ local ControlTrace = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 -- 专属入口保留原来的物品/技能相对顺序；共享补充不能再次接管这些装备。
 E.Owners = {
-	item_ghost_balloon = {arc_warden=true, axe=true, chen=true, dark_seer=true, death_prophet=true, doom_bringer=true, earth_spirit=true, grimstroke=true, life_stealer=true, mars=true, omniknight=true, oracle=true, undying=true, witch_doctor=true},
+	item_ghost_balloon = {visage=true, void_spirit=true, rubick=true, sven=true, arc_warden=true, axe=true, chen=true, dark_seer=true, death_prophet=true, doom_bringer=true, earth_spirit=true, grimstroke=true, life_stealer=true, lina=true, mars=true, omniknight=true, oracle=true, undying=true, witch_doctor=true},
 	-- 八云蓝在专属入口前置救援并持有确认/失败退避；通用与尾部入口不再重复接管。
-	item_qijizhixing = {chen=true, grimstroke=true, leshrac=true, ogre_magi=true, puck=true, rattletrap=true, weaver=true},
+	item_qijizhixing = {obsidian_destroyer=true, oracle=true, sven=true, chen=true, grimstroke=true, leshrac=true, ogre_magi=true, puck=true, rattletrap=true, weaver=true},
 	item_tuzhushen = {chen=true, grimstroke=true, leshrac=true, ogre_magi=true, puck=true, rattletrap=true, weaver=true},
 	-- 小恶魔在常规Q/W前主动调用同一评估器，尾部不再重复接管。
-	item_pomojinlingli = {arc_warden=true, ogre_magi=true, disruptor=true, spectre=true, lich=true},
-	item_morenjingjuan = {centaur=true, dazzle=true, elder_titan=true, dark_willow=true,
+	item_pomojinlingli = {phantom_assassin=true, skywrath_mage=true, arc_warden=true, ogre_magi=true, disruptor=true, spectre=true, lich=true},
+	item_morenjingjuan = {winter_wyvern=true, pugna=true, centaur=true, dazzle=true, elder_titan=true, dark_willow=true,
 		dark_seer=true, lina=true, night_stalker=true, razor=true, storm_spirit=true,
 		tinker=true, weaver=true, viper=true, queenofpain=true},
 	item_tingshiyice = {spectre=true,tinker=true,queenofpain=true},

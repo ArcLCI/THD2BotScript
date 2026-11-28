@@ -905,7 +905,7 @@ local function FinishWMove(bot,s,reason,confirmed)
     -- 主动截返不属于完整返程样本，不重置/增加单格失败数，也不校准步进或起步延迟。
     s.followUntil=confirmed and plan.mobility=='chase' and Now()+0.7 or nil
     s.releaseIssued=nil;s.releaseAt=nil;s.channelAt=nil;s.channelLower=nil;s.peakDistance=nil;s.sawMovement=nil;s.wLastAt=nil
-    s.context=nil;s.nextOrdinary=-90
+    s.context=nil
     Release(bot,s,reason)
 end
 local function UpdateWMove(bot,s,now,out,back)
@@ -1759,8 +1759,6 @@ function M.Think(bot)
     if RealW(bot) or bot:HasModifier(BAT) or Busy(bot) or Disabled(bot) or Actions.Protected(bot) then return true end
     local c=Context(bot,s)
     if s.qShot and Now()>s.qShot.expires+1.5 then s.qShot=nil end
-    if Now()<(s.nextOrdinary or -90) then s.lastHandled=false;return false end
-    s.nextOrdinary=Now()+0.2
     if Ordinary(bot,s,c) then return true end
     s.lastHandled=false
     return false

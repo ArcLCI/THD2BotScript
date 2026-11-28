@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
 local BotProfile = require(GetScriptDirectory() .. "/THDFuncLib/bot_profile")
 local NitoriCombat = require(GetScriptDirectory() .. "/THDFuncLib/heroes/nitori/nitori_combat")
@@ -96,7 +97,7 @@ end
 
 local function IsEnemyTowerDanger(bot, location)
 	if UNIT_LIST_ENEMY_BUILDINGS == nil or GetUnitList == nil then return false end
-	for _, building in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _, building in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if building ~= nil
 		and SafeCall(building, "IsAlive", false)
 		and SafeCall(building, "CanBeSeen", false)

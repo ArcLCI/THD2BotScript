@@ -12,6 +12,7 @@ local KoakumaPosition=require(GetScriptDirectory()..'/THDFuncLib/heroes/koakuma/
 local EirinSupport=require(GetScriptDirectory()..'/THDFuncLib/heroes/eirin/eirin_support')
 local RanSupport=require(GetScriptDirectory()..'/THDFuncLib/heroes/ran/ran_support')
 local Yasaka=require(GetScriptDirectory()..'/THDFuncLib/heroes/yasaka/yasaka')
+local KeinePosition=require(GetScriptDirectory()..'/THDFuncLib/heroes/initial/keine_position')
 local E={}
 local function State(bot)
 	bot.THD_RoamExecution=bot.THD_RoamExecution or {nextPrepare=-90}
@@ -26,11 +27,26 @@ local function EndProvider(bot,reason)
 	elseif state.provider=='koakuma_position' then KoakumaPosition.End(bot,state.task,reason)
 	elseif state.provider=='eirin_support' then EirinSupport.End(bot,state.task,reason)
 	elseif state.provider=='ran_support' then RanSupport.End(bot,state.task,reason)
+	elseif state.provider=='keine_position' then KeinePosition.End(bot,state.task)
 	elseif state.provider=='yasaka_arena' then Yasaka.End(bot,state.task,reason) end
 	state.provider,state.key,state.task=nil,nil,nil
 end
 local function Prepare(bot,force,exclude)
 	local state,now=State(bot),DotaTime()
+	-- 慧音只在确有护人或回收落点时申请移动；复核独立于通用ROAM的准备缓存。
+	if bot:GetUnitName()=='npc_dota_hero_void_spirit' and not bot:IsIllusion() then
+		local plan,score=KeinePosition.Prepare(bot)
+		local active=plan and Tasks.Active(bot,'roam')
+		if active and active.provider~='keine_position' and (active.claimAt or score<0.96)
+		and Tasks.IsExecutionActive(bot,'roam') then plan=nil end
+		if plan and plan.key~=exclude then
+			state.plan,state.score,state.reason=plan,score,plan.reason
+			state.nextPrepare=plan.validUntil;state.nextCandidateAt=plan.validUntil
+			return plan,score,plan.reason,plan.validUntil
+		elseif state.plan and state.plan.provider=='keine_position' then
+			state.plan=nil;state.nextPrepare=-90
+		end
+	end
 	-- 阵外只接收神奈子在有效推进或防守团战中提出的短步候选。
 	if Yasaka.IsHero(bot) then
 		local plan,score=Yasaka.Prepare(bot)
@@ -148,7 +164,7 @@ local function Commit(bot)
 	if not task then State(bot).reason='commit:'..tostring(rejection);return nil end
 	local state=State(bot)
 	local changed=state.provider~=task.provider
-	if changed or ((task.provider=='koakuma_position' or task.provider=='eirin_support' or task.provider=='ran_support' or task.provider=='yasaka_arena')
+	if changed or ((task.provider=='koakuma_position' or task.provider=='eirin_support' or task.provider=='ran_support' or task.provider=='yasaka_arena' or task.provider=='keine_position')
 	and state.key~=task.key) then EndProvider(bot,'preempted') end
 	if task.provider=='auxiliary' and (changed or state.key~=task.key) then
 		-- 提交时再次核对辅助任务主体，拒绝串到当前Bot的旧快照。
@@ -213,7 +229,7 @@ function E.OnEnd(bot)
 		-- 必须先按原 key/generation 记 COMPLETE，再释放 provider 和执行权。
 		Tasks.ReportExecution(bot,'roam',completion)
 		EndProvider(bot,'complete')
-	elseif state.provider=='koakuma_position' or state.provider=='eirin_support' or state.provider=='ran_support' or state.provider=='yasaka_arena' then
+	elseif state.provider=='koakuma_position' or state.provider=='eirin_support' or state.provider=='ran_support' or state.provider=='yasaka_arena' or state.provider=='keine_position' then
 		-- 位置任务没有待收集的物品终态；只释放建议，不碰技能保护和动作队列。
 		EndProvider(bot,'mode_end')
 	elseif bot:IsAlive() and (Actions.Protected(bot) or (confirmation and DotaTime()<confirmation)) then
@@ -231,6 +247,7 @@ local function Execute(bot,task)
 	elseif task.provider=='koakuma_position' then return KoakumaPosition.Execute(bot,task)
 	elseif task.provider=='eirin_support' then return EirinSupport.Execute(bot,task)
 	elseif task.provider=='ran_support' then return RanSupport.Execute(bot,task)
+	elseif task.provider=='keine_position' then return KeinePosition.Execute(bot,task)
 	elseif task.provider=='yasaka_arena' then return Yasaka.Execute(bot,task) end
 	return {status='INVALID',reason='unknown_provider'}
 end

@@ -1,11 +1,7 @@
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
-local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 local Timer = {}
 
 local cacheStore = {}
-
-local DEFAULT_STAGGER_INTERVAL = 0.08
-local LANE_STAGGER_INTERVAL = 0.02
 
 function Timer.Now()
     return GameTime()
@@ -59,62 +55,12 @@ function Timer.GetPlayerId(bot)
     return playerId
 end
 
-function Timer.GetStaggerOffset(bot, lane, staggerInterval)
-    if Scheduler.RELAXED_THINK_ENABLED then return 0 end
-    if staggerInterval == nil then
-        staggerInterval = DEFAULT_STAGGER_INTERVAL
-    end
-
-    local laneOffset = 0
-    if lane ~= nil then
-        laneOffset = lane * LANE_STAGGER_INTERVAL
-    end
-
-    return Timer.GetPlayerId(bot) * staggerInterval + laneOffset
-end
-
 function Timer.GetBotLaneKey(prefix, bot, lane)
     return prefix .. '-' .. tostring(Timer.GetPlayerId(bot)) .. '-' .. tostring(lane)
 end
 
-function Timer.GetOrComputeBotLane(prefix, bot, lane, interval, computeFn, staggerInterval)
-    local key = Timer.GetBotLaneKey(prefix, bot, lane)
-    -- 守塔欲望缓存与公共决策周期一致，避免玩家编号叠加出额外响应延迟。
-    local effectiveInterval = Scheduler.GetDecisionInterval(interval) + Timer.GetStaggerOffset(bot, lane, staggerInterval)
-    return Timer.GetOrCompute(key, effectiveInterval, computeFn)
-end
-
-function Timer.ShouldRunBotTask(bot, taskName, interval, staggerInterval)
-    if bot == nil then
-        return true
-    end
-
-    if interval == nil then
-        interval = 1.0
-    end
-    interval = Scheduler.GetDecisionInterval(interval)
-
-    local key = 'timer-task-' .. taskName .. '-' .. tostring(Timer.GetPlayerId(bot))
-    local now = Timer.Now()
-    local entry = cacheStore[key]
-    if entry == nil then
-        cacheStore[key] = {
-            value = true,
-            time = now + interval + Timer.GetStaggerOffset(bot, nil, staggerInterval),
-        }
-        return true
-    end
-
-    if now < entry.time then
-        return false
-    end
-
-    entry.time = now + interval
-    return true
-end
-
-function Timer.ShouldRunBotLaneTask(bot, taskName, lane, interval, staggerInterval)
-    return Timer.ShouldRunBotTask(bot, taskName .. '-' .. tostring(lane), interval, staggerInterval)
+function Timer.GetOrComputeBotLane(prefix, bot, lane, interval, computeFn)
+    return Timer.GetOrCompute(Timer.GetBotLaneKey(prefix, bot, lane), interval, computeFn)
 end
 
 function Timer.RoundLocationKey(vLoc, bucketSize)

@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 --[[ Generated with https://github.com/TypeScriptToLua/TypeScriptToLua ]]
 -- Lua Library inline imports
 local function __TS__ArrayForEach(self, callbackFn, thisArg)
@@ -362,7 +363,7 @@ ____exports.GetAvailableSpot = function(bot)
     return temp
 end
 ____exports.IsCloseToAvailableWard = function(wardLoc)
-    local WardList = GetUnitList(UnitType.AlliedWards)
+    local WardList = UnitScan.Units(UnitType.AlliedWards)
     for ____, ward in ipairs(WardList) do
         if ____exports.IsObserver(ward) and GetUnitToLocationDistance(ward, wardLoc) <= visionRad then
             return true
@@ -371,7 +372,7 @@ ____exports.IsCloseToAvailableWard = function(wardLoc)
     return false
 end
 ____exports.IsLocationHaveTrueSight = function(vLocation)
-    local WardList = GetUnitList(UnitType.AlliedWards)
+    local WardList = UnitScan.Units(UnitType.AlliedWards)
     for ____, ward in ipairs(WardList) do
         if ____exports.IsSentry(ward) and GetUnitToLocationDistance(ward, vLocation) <= trueSightRad then
             return true

@@ -1,8 +1,29 @@
--- THD保护的薄适配：不选路线/建筑，不提供推进Think，只短暂停止确认无效的建筑攻击。
+-- 仅否决受保护的建筑攻击或本队已关闭的路线；可推进路线的评分与行动仍由原生模式负责。
 local Config=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/execution_config')
 local Actions=require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+local Responders=require(GetScriptDirectory()..'/THDFuncLib/modes/defend/defend_responders')
 local G={}
+local Siege=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/high_ground_siege')
 local states=setmetatable({}, {__mode='k'})
+local laneBits={[LANE_TOP]=1,[LANE_MID]=2,[LANE_BOT]=4}
+local laneMasks={}
+
+local function LaneClosed(bot,lane)
+	local team=bot:GetTeam()
+	local now=DotaTime()
+	local cache=laneMasks[team]
+	if not cache or now<cache.at or now-cache.at>=0.5 then
+		local fort=GetAncient(team)
+		local mask=0
+		if fort and not fort:IsNull() then
+			local index=fort:GetModifierByName('modifier_thd_bot_push_closed_lanes')
+			if index and index>=0 then mask=fort:GetModifierStackCount(index) end
+		end
+		cache={at=now,mask=mask}
+		laneMasks[team]=cache
+	end
+	return math.floor(cache.mask/laneBits[lane])%2==1
+end
 local function Lane(mode)
 	if mode==BOT_MODE_PUSH_TOWER_TOP then return LANE_TOP end
 	if mode==BOT_MODE_PUSH_TOWER_MID then return LANE_MID end
@@ -37,6 +58,15 @@ local function Refresh(bot)
 	return state
 end
 function G.Desire(bot,lane)
+	if bot and bot:IsAlive() then
+		local scene=Siege.Get(bot)
+		if scene and scene.lane==lane and scene.pause and (not scene.extra or scene.atLine)
+		and not Actions.Protected(bot,nil,true) then return 0 end
+	end
+	if bot and bot:IsAlive() and LaneClosed(bot,lane) and not Actions.Protected(bot,nil,true) then return 0 end
+	if not Config.NATIVE_PUSH_THD_PROTECTION then return -1 end
+	-- 只在慧音的回防观察仍新鲜时让原生推进让位，施法和传送继续走原保护窗口。
+	if Responders.KeineRecallBuilding(bot) and not Actions.Protected(bot,nil,true) then return 0 end
 	local state=Refresh(bot)
 	if state and state.lane==lane and DotaTime()-state.seenAt>=0.3 and not Actions.Protected(bot,nil,true) then
 		if not state.logged then Log(bot,state,'veto');state.logged=true end

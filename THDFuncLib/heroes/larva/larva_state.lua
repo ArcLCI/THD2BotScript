@@ -19,7 +19,7 @@ function L.IsHero(bot)
     return bot~=nil and bot==GetBot() and bot:GetUnitName()=='npc_dota_hero_dark_willow' and not bot:IsIllusion()
 end
 local function State(bot)
-    bot.THD_Larva=bot.THD_Larva or {retry={},nextScan=-90,nextMotion=-90,slots={},items={}}
+    bot.THD_Larva=bot.THD_Larva or {retry={},ordinaryAfterCast=-90,slots={},items={}}
     return bot.THD_Larva
 end
 local function Log(bot,event,reason,detail)
@@ -249,7 +249,7 @@ local function Submit(bot,a,kind,target,point,modifier,plan)
         s.pending.hadModifier=watched:HasModifier(modifier)
         s.pending.modifierRemaining=Remaining(watched,modifier)
     end
-    s.issuedAt=Now();s.nextScan=math.max(s.nextScan,Now()+0.10)
+    s.issuedAt=Now();s.ordinaryAfterCast=Now()+0.10
     Actions.Protect(bot,a,cp+0.40)
     bot.THD_CounterplayTailBlockAt=Now()
     if point then bot:Action_UseAbilityOnLocation(a,point)
@@ -754,7 +754,7 @@ function L.Observe(bot)
         return
     end
     if s.wasAlive==false then
-        s.respawnAt=Now();s.context=nil;s.nextScan=-90;s.nextMotion=-90;s.retry={};s.escapeReject=nil;s.castBlocks=nil
+        s.respawnAt=Now();s.context=nil;s.ordinaryAfterCast=-90;s.retry={};s.escapeReject=nil;s.castBlocks=nil
         Log(bot,'respawn','clear_previous_life_context',string.format('mode=%d x=%.1f y=%.1f',bot:GetActiveMode(),bot:GetLocation().x,bot:GetLocation().y))
     end
     s.wasAlive=true
@@ -832,12 +832,10 @@ function L.Think(bot)
     L.Observe(bot)
     local s=State(bot)
     if s.flight then
-        if Now()<s.nextMotion then return true end
-        s.nextMotion=Now()+0.05
         local f=s.flight
         local gap=Now()-(f.lastMotionAt or f.started)
         f.lastMotionAt=Now();f.motionChecks=(f.motionChecks or 0)+1;f.maxMotionGap=math.max(f.maxMotionGap or 0,gap)
-        -- 0.05秒只推进运动/落地窗口；单位、塔、区域及技能候选仍按0.20秒刷新。
+        -- 逐回调推进运动及落地窗口；单位、塔、区域及技能候选仍按0.20秒刷新。
         local c=Context(bot)
         local actual=bot:GetLocation()
         local elapsed=Now()-f.started
@@ -916,8 +914,7 @@ function L.Ordinary(bot)
     if L.Protected(bot) then return L.Think(bot) end
     if not bot:IsAlive() or Actions.Protected(bot) or bot:IsStunned() or bot:IsHexed() then return true end
     local s=State(bot)
-    if Now()<s.nextScan then return false end
-    s.nextScan=Now()+0.20
+    if Now()<s.ordinaryAfterCast then return false end
     ObserveItems(bot)
     if not s.loaded then
         s.loaded=true

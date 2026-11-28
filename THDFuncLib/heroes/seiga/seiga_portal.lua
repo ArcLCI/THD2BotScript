@@ -14,6 +14,8 @@ local SEIGA = 'npc_dota_hero_grimstroke'
 local APPROACH_RANGE = 350
 local MIN_SAVING = 400
 local TRIGGER_RANGE = 60
+local RETREAT_THREAT_RANGE = 800
+local RETREAT_HANDOFF_WINDOW = 0.35
 
 local function TracePortal(bot, state, event, reason)
 	if not Trace.ENABLED then return end
@@ -43,10 +45,10 @@ local function ReadMarker(unit)
 	return encoded, remaining
 end
 
-local function Observe(bot)
+local function Observe(bot, refresh)
 	local now = DotaTime()
 	local old = bot.THD_SeigaPortalObservation
-	if old and old.team == bot:GetTeam() and now-old.at < 0.3 then return old end
+	if not refresh and old and old.team == bot:GetTeam() and now-old.at < 0.3 then return old end
 	local observation = {team=bot:GetTeam(), at=now, pairs={}, points={}}
 	bot.THD_SeigaPortalObservation = observation
 	if not TeamHasSeiga(bot) then return observation end
@@ -195,14 +197,14 @@ local function OpenPlan(bot, goal, space, observation, owner, mission)
 	return nil, 'no_safe_shortcut'
 end
 
-local function Plan(bot, goal, owner, mission)
+local function Plan(bot, goal, owner, mission, refreshObservation)
 	if goal == nil or bot:GetTeam() ~= GetTeam() or Busy(bot) or J.CanNotUseAction(bot) or Distance(bot:GetLocation(), goal) < MIN_SAVING
 		or DotaTime() < (bot.THD_SeigaPortalRetryAt or -90) then return nil end
-	local observation = Observe(bot)
+	local observation = Observe(bot, refreshObservation)
 	if not next(observation.pairs) and bot:GetUnitName() ~= SEIGA then return nil end
 	local space = Space.Read(bot)
 	-- 撤退虫洞须离开已知威胁区；安全赶路不占用逃生动作。
-	if owner == 'retreat' and Space.SafePoint(space, bot:GetLocation(), 800) then return nil end
+	if owner == 'retreat' and Space.SafePoint(space, bot:GetLocation(), RETREAT_THREAT_RANGE) then return nil end
 	local follow = FollowPlan(bot, goal, space, observation)
 	if follow then return follow end
 	return OpenPlan(bot, goal, space, observation, owner, mission)
@@ -370,17 +372,39 @@ function P.TryGank(bot, mission, goal)
 	return false
 end
 
-local function RetreatPlan(bot)
-	return Plan(bot, GetShopLocation(bot:GetTeam(), SHOP_HOME), 'retreat')
+local function RetreatPlan(bot, refreshObservation)
+	return Plan(bot, GetShopLocation(bot:GetTeam(), SHOP_HOME), 'retreat', nil, refreshObservation)
+end
+
+local function CanOpenUnderPursuit(bot)
+	if bot:IsSilenced() or not J.CanCastAbility(bot:GetAbilityByName(EX)) then return false end
+	-- 已退且仍有近处追兵时，提前准备出口，给前摇和穿门留出时间。
+	for _, enemy in ipairs(bot:GetNearbyHeroes(RETREAT_THREAT_RANGE, true, BOT_MODE_NONE)) do
+		if Space.Visible(enemy) and (enemy:GetAttackTarget() == bot or J.IsChasingTarget(enemy, bot)
+			or bot:WasRecentlyDamagedByHero(enemy, 1.5)) then return true end
+	end
+	return false
 end
 
 function P.RetreatDesire(bot)
 	if State(bot, 'retreat') then return BOT_MODE_DESIRE_ABSOLUTE+0.01 end
-	if not bot:IsAlive() then return BOT_MODE_DESIRE_NONE end
+	if not bot:IsAlive() then
+		bot.THD_SeigaRetreatPortal = nil
+		return BOT_MODE_DESIRE_NONE
+	end
 	local now = DotaTime()
 	local cached = bot.THD_SeigaRetreatPortal
+	local ownEscape = bot:GetUnitName() == SEIGA
+	local mode = ownEscape and bot:GetActiveMode()
+	-- 规避接手会改变 ActiveMode，短时沿用已经找到安全路线的候选。
+	if mode == BOT_MODE_EVASIVE_MANEUVERS and cached and cached.plan and now-cached.at < RETREAT_HANDOFF_WINDOW then
+		return BOT_MODE_DESIRE_ABSOLUTE+0.01
+	end
 	if cached == nil or now-cached.at >= 0.25 then
-		cached = {at=now, plan=J.IsSeriouslyRetreating(bot) and RetreatPlan(bot) or nil}
+		local trigger
+		if J.IsSeriouslyRetreating(bot) then trigger = 'serious_retreat'
+		elseif mode == BOT_MODE_RETREAT and CanOpenUnderPursuit(bot) then trigger = 'pursued_retreat' end
+		cached = {at=now, trigger=trigger, plan=trigger and RetreatPlan(bot) or nil}
 		bot.THD_SeigaRetreatPortal = cached
 	end
 	return cached.plan and BOT_MODE_DESIRE_ABSOLUTE+0.01 or BOT_MODE_DESIRE_NONE
@@ -388,10 +412,25 @@ end
 
 function P.RetreatThink(bot)
 	if P.Advance(bot, 'retreat') then return end
-	if J.IsSeriouslyRetreating(bot) then
-		local plan = RetreatPlan(bot)
-		if plan then Begin(bot, plan, 'retreat') end
+	local ownEscape = bot:GetUnitName() == SEIGA
+	local requestedAt, trigger
+	if ownEscape then
+		local cached = bot.THD_SeigaRetreatPortal
+		local now = DotaTime()
+		if not bot:IsAlive() or not cached or not cached.plan or now-cached.at >= RETREAT_HANDOFF_WINDOW then return end
+		requestedAt, trigger = cached.at, cached.trigger
+		cached.plan, cached.at = nil, now
+	elseif not J.IsSeriouslyRetreating(bot) then
+		return
 	end
+	-- 发单前用当前位置和最新门对重算路线，并复核施法能力及出口安全。
+	local plan, reason = RetreatPlan(bot, ownEscape)
+	if ownEscape and Trace.ENABLED then
+		print(string.format('[BOT][SeigaPortal] revision=SEIGA-RECEIPTS-R1 event=handoff_rechecked time=%.3f pid=%d owner=retreat requested_at=%.3f trigger=%s mode=%s result=%s reason=%s',
+			DotaTime(), bot:GetPlayerID(), requestedAt, trigger, tostring(bot:GetActiveMode()),
+			plan and 'ready' or 'rejected', reason or (plan and 'none' or 'not_executable')))
+	end
+	if plan then Begin(bot, plan, 'retreat') end
 end
 
 return P

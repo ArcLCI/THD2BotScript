@@ -1,5 +1,5 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
-local Timer = require(GetScriptDirectory()..'/thd2_timer')
 local Scheduler = require(GetScriptDirectory()..'/thd2_scheduler')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local CombatPower = require(GetScriptDirectory()..'/THDFuncLib/combat_power')
@@ -241,6 +241,35 @@ local function RandomChoose( tTargets, vBaseLocation, nMaxDistanceFromBase, nRad
 
 end
 
+-- 只在大范围选点刷新时收集该圈内的候选；回调间复核一个落点的命中数。
+local function HitsAoE(unit, point, radius, delay, maxHealth, enemies)
+	if unit:IsNull() or not SafeCanBeSeen(unit) or not unit:IsAlive()
+	or (unit:GetTeam() ~= GetTeam()) ~= enemies or (maxHealth > 0 and unit:GetHealth() > maxHealth) then return false end
+	if delay <= 0 then return GetUnitToLocationDistanceSqr(unit, point) <= radius * radius end
+	local predicted = unit:GetExtrapolatedLocation(delay)
+	local x, y = predicted.x - point.x, predicted.y - point.y
+	return x*x + y*y <= radius*radius
+end
+
+local function AoEWitnesses(enemies, heroes, point, radius, delay, maxHealth)
+	local candidates, seen = {}, {}
+	local function Include(listType)
+		for _, unit in ipairs(UnitScan.Units(listType)) do
+			if not seen[unit] and HitsAoE(unit, point, radius, delay, maxHealth, enemies) then
+				seen[unit] = true
+				candidates[#candidates+1] = unit
+			end
+		end
+	end
+	if heroes then
+		Include(enemies and UNIT_LIST_ENEMY_HEROES or UNIT_LIST_ALLIED_HEROES)
+	else
+		Include(enemies and UNIT_LIST_ENEMY_CREEPS or UNIT_LIST_ALLIED_CREEPS)
+		if enemies then Include(UNIT_LIST_NEUTRAL_CREEPS) end
+	end
+	return candidates
+end
+
 local LastFindAoE = setmetatable({}, {__mode = 'k'})
 
 --max for 200ms
@@ -252,7 +281,7 @@ local CacheAliveLimitWild = 1.0
 local time_sum=0
 local last_print_time=-6000
 
-function CachedFindAoELocation( bot, nTag, bEnemies, bHeroes, vBaseLocation, nMaxDistanceFromBase, nRadius, fTimeInFuture, nMaxHealth)
+function CachedFindAoELocation( bot, nTag, bEnemies, bHeroes, vBaseLocation, nMaxDistanceFromBase, nRadius, fTimeInFuture, nMaxHealth, scanOwner)
     --[[
 	local st=RealTime()
 	if st - last_print_time >= 5.0 then
@@ -275,23 +304,47 @@ function CachedFindAoELocation( bot, nTag, bEnemies, bHeroes, vBaseLocation, nMa
 	--if nRadius > 500 then nRadius = 500 end
 
 	if bot == nil or vBaseLocation == nil then return {count = 0, targetloc = vBaseLocation} end
-	-- 每个实体/tag 仅保存最后一次完整查询，浮点范围/位置/敌我开关互不串用。
-	local query = table.concat({tostring(GetTeam()), tostring(bEnemies), tostring(bHeroes),
-		tostring(vBaseLocation.x), tostring(vBaseLocation.y), tostring(vBaseLocation.z),
-		tostring(nMaxDistanceFromBase), tostring(nRadius), tostring(fTimeInFuture), tostring(nMaxHealth)}, ':')
-	local cache = LastFindAoE[bot]
-	if not cache then cache = {}; LastFindAoE[bot] = cache end
+	local owner = scanOwner or bot
+	local cache = LastFindAoE[owner]
+	if not cache then cache = {}; LastFindAoE[owner] = cache end
 	local now, saved = GameTime(), cache[nTag]
+	local broad = nMaxDistanceFromBase + nRadius > 1600
+	if broad and saved and now >= saved.at and now - saved.at <= CacheAliveLimit then
+		local point, count = saved.point, 0
+		if saved.heroes ~= bHeroes or saved.enemies ~= bEnemies then return {count=0, targetloc=vBaseLocation} end
+		local delta = point - vBaseLocation
+		local distance = math.sqrt(delta.x*delta.x + delta.y*delta.y)
+		if distance > nMaxDistanceFromBase and distance > 0 then
+			point = vBaseLocation + delta * (nMaxDistanceFromBase / distance)
+		end
+		for _, unit in ipairs(saved.candidates or {}) do
+			if HitsAoE(unit, point, nRadius, fTimeInFuture, nMaxHealth, bEnemies) then count = count + 1 end
+		end
+		return {count=math.min(count, saved.count), targetloc=point}
+	end
+	-- 局部查询仍按完整输入命中缓存；大范围查询到期才再次选点。
+	local query
+	if not broad then
+		query = table.concat({tostring(GetTeam()), tostring(bEnemies), tostring(bHeroes),
+			tostring(vBaseLocation.x), tostring(vBaseLocation.y), tostring(vBaseLocation.z),
+			tostring(nMaxDistanceFromBase), tostring(nRadius), tostring(fTimeInFuture), tostring(nMaxHealth)}, ':')
+	end
 	if not saved or saved.query ~= query or now < saved.at or now - saved.at > CacheAliveLimit then
 		local result
 		if fTimeInFuture > 0 or not bHeroes or RandomInt(1, 100) < 7 then
 			result = bot:FindAoELocation(bEnemies, bHeroes, vBaseLocation, nMaxDistanceFromBase, nRadius, fTimeInFuture, nMaxHealth)
 		else
-			result = RandomChoose(GetUnitList(bEnemies and UNIT_LIST_ENEMY_HEROES or UNIT_LIST_ALLIED_HEROES),
+			result = RandomChoose(UnitScan.Units(bEnemies and UNIT_LIST_ENEMY_HEROES or UNIT_LIST_ALLIED_HEROES),
 				vBaseLocation, nMaxDistanceFromBase, nRadius, nMaxHealth)
 		end
 		saved = {query = query, at = now, count = result and result.count or 0,
 			point = result and result.targetloc or vBaseLocation}
+		if broad then
+			saved.heroes, saved.enemies = bHeroes, bEnemies
+			if saved.count > 0 then
+				saved.candidates = AoEWitnesses(bEnemies, bHeroes, saved.point, nRadius, fTimeInFuture, nMaxHealth)
+			end
+		end
 		cache[nTag] = saved
 	end
 	return {count = saved.count, targetloc = saved.point}
@@ -304,11 +357,12 @@ local LastGetNearbyHeroesResult = {}
 local time_sum2=0
 local last_print_time2=-6000
 
-local function FilterVisibleNearbyHeroes(units, enemies, team)
+local function FilterVisibleNearbyHeroes(units, enemies, team, center, radiusSqr)
 	local visible = nil
 	for index, unit in ipairs(units) do
 		-- 缓存只保存候选句柄；视野和生命周期必须在本次返回时重新确认。
-		if not SafeCanBeSeen(unit) or (team ~= nil and ((unit:GetTeam() ~= team) ~= (enemies == true))) then
+		if not SafeCanBeSeen(unit) or not unit:IsAlive() or (team ~= nil and ((unit:GetTeam() ~= team) ~= (enemies == true)))
+		or GetUnitToUnitDistanceSqr(center, unit) > radiusSqr then
 			if visible == nil then
 				visible = {}
 				for previous = 1, index - 1 do
@@ -371,9 +425,9 @@ function CachedGetNearbyHeroes( bot, nRadius, bEnemies, nMode )
 		LastGetNearbyHeroesResult[tag] = {}
 		if nRadius > 1600 then
 			if bEnemies then
-				tmp = GetUnitList(UNIT_LIST_ENEMY_HEROES)
+				tmp = UnitScan.Units(UNIT_LIST_ENEMY_HEROES)
 			else
-				tmp = GetUnitList(UNIT_LIST_ALLIED_HEROES)
+				tmp = UnitScan.Units(UNIT_LIST_ALLIED_HEROES)
 			end
 			for _,unit in pairs( tmp )
 			do
@@ -396,7 +450,7 @@ function CachedGetNearbyHeroes( bot, nRadius, bEnemies, nMode )
 	--time_sum2 = time_sum2 + RealTime() - st
 
 	-- 敌方实体作搜索中心的旧调用保留原生阵营语义，只过滤视野。
-	return FilterVisibleNearbyHeroes(LastGetNearbyHeroesResult[tag], bEnemies, bot:GetTeam() == team and team or nil)
+	return FilterVisibleNearbyHeroes(LastGetNearbyHeroesResult[tag], bEnemies, bot:GetTeam() == team and team or nil, bot, RadiusSqr)
 
 end
 
@@ -407,6 +461,7 @@ local function SharedResourceItems(bot)
 	-- 新通用对策物品的短发单窗口与英雄/中立入口共用，防止同帧覆盖。
 	if bot and DotaTime()<(bot.THD_CounterplayItemUntil or -90) then return true end
 	SharedActions=SharedActions or require(GetScriptDirectory()..'/THDFuncLib/action_intent')
+	if SharedActions.KokoroProtected(bot) then return true end
 	if SharedActions.YasakaProtected(bot) then return true end
 	if SharedActions.LarvaProtected(bot) then return true end
 	if SharedActions.MedicineProtected(bot) then return true end
@@ -433,9 +488,9 @@ function IsBotAwake( bot, deferResourceItems )
 
 	if bot == nil then bot = GetBot() end
 	if bot == nil then return false end
-	-- 本次TP的观察/取消先于通用保护和限频；不触碰其它技能的生命周期。
+	-- 本次 TP 的观察和取消先于通用保护。
 	if PumpTeleport(bot) then return false end
-	MotionPrediction.Pump(bot) -- 先观察再走原有决策限频，近期轨迹不被 0.25 秒门槛截断。
+	MotionPrediction.Pump(bot)
 	pcall(CounterplayTrace.Pump,bot,'hero_awake')
 	local mokou = bot.THD_MokouAction
 	if bot:GetUnitName() == 'npc_dota_hero_chaos_knight' and
@@ -443,9 +498,7 @@ function IsBotAwake( bot, deferResourceItems )
 		or bot:HasModifier('modifier_thdots_Mokou01_think_interval')) then return false end
 	-- 防越塔移动租约由 EVASIVE 模式独占，旧英雄技能入口不得覆盖路径动作。
 	if J.IsTowerEscapeActive(bot) then return false end
-	local abilityThinkInterval = Scheduler.GetLowPowerThinkInterval(bot, 0.25, 0.25, 'ability_usage_shared')
-	if DotaTime() > 0 and not Timer.ShouldRunBotTask(bot, 'ability_usage_think_global', abilityThinkInterval, 0.03) then return false end
-	Scheduler.ObserveTaskRun(bot, 'ability_usage_shared', abilityThinkInterval)
+	Scheduler.ObserveTaskRun(bot, 'ability_usage_shared', 0)
 	if not bot:IsAlive() or bot:IsIllusion() or bot:IsHexed() or bot:IsStunned() then return false end
 	-- 允许英雄后置普通资源决策，已经发单的恢复品仍先收集确认。
 	if bot==GetBot() and (not deferResourceItems or bot.THD_LotusCast ~= nil)
@@ -1029,7 +1082,7 @@ function ConsiderItemSpeedMulti( item_speed )
 		for _,npcFriend in pairs( tableNearbyFriendlyHeroes )
 		do
 			if ( GetModifiersTimeLeft(npcFriend, ModifierNamesHighDebuff) > 0.5
-				or npcFriend:WasRecentlyDamagedByAnyHero( 1.0 )
+				or (npcFriend:IsBot() and npcFriend:WasRecentlyDamagedByAnyHero( 1.0 ))
 				or IsUnderAttack( npcFriend )
 				) then
 				if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemSpeedMulti", "thd2_item_usage.lua:ConsiderItemSpeedMulti:1000") end; return BOT_ACTION_DESIRE_HIGH

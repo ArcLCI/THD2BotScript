@@ -134,6 +134,10 @@ function T.Effect(bot,zone,ctx,goal)
 		damage=damage*vulnerability
 		local decisionDamage=hit and math.max(raw,resistanceOnly)*vulnerability or 0
 		local score=decisionDamage/ctx.health*profile.baseWeight
+		if hit and profile.id=='ability_thdots_tojiko02' and G.Distance(position,zone.center)+speed*math.max(0,zone.impactAt-now)<=zone.radius then
+			-- W 已来不及走出时保留预测伤害，但不为一次无效步行抢占模式。
+			score=0;decisionDamage=0;reason='no_walk_exit_before_impact'
+		end
 		return {score=score,level=score>=0.80 and 'critical' or score>=0.40 and 'high' or score>Config.SKILL_ACCEPTABLE_RISK and 'avoid' or 'tolerable',
 			confidence=profile.confidence,exposure=hit and profile.timeSlack*2 or 0,damage=damage,slowCost=0,ticks=hit and 1 or 0,rawHigh=raw,
 			resistanceOnly=resistanceOnly,vulnerability=vulnerability,decisionDamage=decisionDamage,damagePolicy='unmitigated_floor_self_vulnerability',predictionHeld=held,modelTime=now,modelX=position.x,modelY=position.y,motionUsed=motionUsed,timing=reason,impactIn=zone.impactAt-now,kind=profile.kind,scope=profile.scope,entryTime=enter,leaveTime=leave}
@@ -183,7 +187,7 @@ function T.SelectZones(bot,zones,ctx,goal,owner)
 		local previous=bot.THD_SkillThreatLogs[key]
 		local threshold=previous and previous.decision=='avoid' and 0.12 or Config.SKILL_ACCEPTABLE_RISK
 		-- 已开始的有限脱离不能因刚离开伤害半径就取消；保留S4外边界与来源寿命。
-		local committed=ctx.committed and ctx.committed[zone.key] and zone.expiresAt>ctx.at
+		local committed=ctx.committed and ctx.committed[zone.key] and zone.expiresAt>ctx.at and effect.timing~='no_walk_exit_before_impact'
 		local avoid=committed or (effect.score>0 and combined>threshold)
 		if avoid then table.insert(result,zone) end
 		local decision=avoid and 'avoid' or 'allow_original'

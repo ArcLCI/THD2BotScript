@@ -1,13 +1,10 @@
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/bot_generic")
 
-local Scheduler = require(GetScriptDirectory() .. "/thd2_scheduler")
 local bot = GetBot()
 
 local SUIKA_MINION_NAME = "npc_dota_suika_03_smallsuika"
 local SUIKA_MINION_RANGE = 500
-local SUIKA_MINION_INTERVAL = 0.3
-local SUIKA_MINION_STAGGER = 0.03
 
 local function SafeCall(defaultValue, fn)
 	local ok, result = pcall(fn)
@@ -67,13 +64,7 @@ local function IsControlledSuikaMinion(unit)
 		== SafeCall(-2, function() return bot:GetPlayerID() end)
 end
 
-local function GetTaskName(unit)
-	return "suika_minion_" .. tostring(SafeCall(unit, function() return unit:entindex() end))
-end
-
 local function SuikaMinionThink(unit)
-	if not Scheduler.ShouldRunBotTask(unit, GetTaskName(unit), SUIKA_MINION_INTERVAL, SUIKA_MINION_STAGGER) then return end
-
 	local currentTarget = SafeCall(nil, function() return unit:GetAttackTarget() end)
 	if IsVisibleAttackTarget(unit, currentTarget)
 	and SafeCall(false, function() return currentTarget:IsHero() end)

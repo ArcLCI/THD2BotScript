@@ -221,9 +221,36 @@ local ExecutionConfig=require(GetScriptDirectory()..'/THDFuncLib/modes/shared/ex
 local Execution=require(GetScriptDirectory()..'/THDFuncLib/modes/roam/roam_execution')
 local Ran=require(GetScriptDirectory()..'/THDFuncLib/heroes/ran/ran_support')
 local Yasaka=require(GetScriptDirectory()..'/THDFuncLib/heroes/yasaka/yasaka')
+local Kokoro=require(GetScriptDirectory()..'/THDFuncLib/heroes/kokoro/kokoro')
+local Initial=require(GetScriptDirectory()..'/THDFuncLib/heroes/initial/entry')
+local Utsuho=require(GetScriptDirectory()..'/THDFuncLib/heroes/initial/utsuho')
+local Nue=require(GetScriptDirectory()..'/THDFuncLib/heroes/initial/nue')
+local function UtsuhoMoveDesire(bot,issue)
+	if not bot or bot:GetUnitName()~='npc_dota_hero_sniper' then return nil end
+	if Utsuho.TowerRetreat(bot,issue) then return 1.01 end
+	local novaMove,towerExit,setup=Utsuho.NovaMove(bot,issue)
+	if towerExit then return 1.01 end
+	if novaMove then
+		if setup then return 0.98 end -- 只走预站位的一步，保留普通 Q 和 R 的优先级。
+		bot.THD_Initial.qStep=nil
+		return bot.THD_Initial.novaMove.hero and 1.01 or 0.98
+	end
+	if Utsuho.SolarMove then
+		local solarMove,solarExit=Utsuho.SolarMove(bot,issue)
+		if solarExit then return 1.01 end
+		if solarMove then return 0.99 end
+	end
+	if Utsuho.LaneQMove and Utsuho.LaneQMove(bot,issue) then return 0.98 end
+end
 local LegacyGetDesire,LegacyOnStart,LegacyOnEnd,LegacyThink=GetDesire,OnStart,OnEnd,Think
 function GetDesire()
 	local protectedBot=RefreshBot()
+	-- 首版英雄只有已提交的前摇、引导或有界埋伏持有高优先级。
+	if protectedBot and Initial.Protected(protectedBot) then return 1.01 end
+	if Nue.Space(protectedBot,false) then return 0.98 end
+	local utsuhoDesire=UtsuhoMoveDesire(protectedBot,false)
+	if utsuhoDesire then return utsuhoDesire end
+	if protectedBot then local desire=Kokoro.LifecycleDesire(protectedBot);if desire>0 then return desire end end
 	if protectedBot then local desire=Yasaka.LifecycleDesire(protectedBot);if desire>0 then return desire end end
 	-- 八云蓝的短施法/换旗链或梅蒂欣R受控状态保留优先级；受控Think只保护、不发替换订单。
 	if protectedBot and Ran.Protected(protectedBot) then return 1.01 end
@@ -246,6 +273,10 @@ function GetDesire()
 end
 function OnStart()
 	local current=RefreshBot()
+	if current and Initial.Protected(current) then return end
+	if Nue.Space(current,false) then return end
+	if UtsuhoMoveDesire(current,false) then return end
+	if current and Kokoro.Protected(current) then return end
 	if current and Yasaka.LifecycleDesire(current)>0 then return end
 	if current and Ran.Protected(current) then return end
 	if MystiaCharge.Active(current) then return end
@@ -257,6 +288,10 @@ function OnStart()
 end
 function OnEnd()
 	local current=RefreshBot()
+	if current and Initial.Protected(current) then return end
+	if Nue.Space(current,false) then return end
+	if UtsuhoMoveDesire(current,false) then return end
+	if current and Kokoro.Protected(current) then return end
 	if current and Yasaka.Protected(current) then return end
 	if current and Ran.Protected(current) then return end
 	if current then Youmu.EndFollowMode(current,'follow_mode_preempted') end
@@ -266,6 +301,11 @@ function OnEnd()
 end
 function Think()
 	local protectedBot=RefreshBot()
+	if protectedBot and Initial.Protected(protectedBot) then Initial.LifecycleThink(protectedBot);return end
+	if Nue.Space(protectedBot,true) then return end
+	if UtsuhoMoveDesire(protectedBot,true) then return end
+	-- 秦心转向/前摇/大招由英雄入口推进，禁止普通ROAM动作覆盖。
+	if protectedBot and Kokoro.LifecycleDesire(protectedBot)>0 then Kokoro.Think(protectedBot);return end
 	-- 前摇/群疗/退阵流程必须直接返回，不能落入旧ROAM候选发出替换订单。
 	if protectedBot and Yasaka.LifecycleDesire(protectedBot)>0 then Yasaka.Think(protectedBot);return end
 	if protectedBot and Ran.Protected(protectedBot) then Ran.Think(protectedBot);return end

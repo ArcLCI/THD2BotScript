@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
@@ -263,7 +264,7 @@ function ConsiderAbilityMiko04()
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderAbilityMiko04", "ability_item_usage_dawnbreaker.lua:ConsiderAbilityMiko04:253") end; return BOT_ACTION_DESIRE_NONE, nil
 	end
 	
-	for _,npcFriend in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES))
+	for _,npcFriend in pairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES))
 	do
 		if ( npcFriend~=nil )
 		then

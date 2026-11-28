@@ -9,6 +9,12 @@ local function Valid(unit)
 end
 local function HP(unit) return unit:GetHealth()/math.max(1,unit:GetMaxHealth()) end
 
+function R.KeineRecallBuilding(bot,lane)
+	local siege=bot and bot.THD_KeineSiege
+	if siege and DotaTime()-siege.responders.at<1 and Valid(siege.building)
+	and (not lane or (siege.lane or LANE_MID)==lane) then return siege.building end
+end
+
 function R.Belongs(target, objective)
 	if not objective or not Valid(objective.building) then return false end
 	if not Valid(target) or not target:CanBeSeen() or target:GetTeam()==objective.building:GetTeam() then return false end
@@ -31,7 +37,8 @@ local function Observe(member, objective, history, now)
 	local working=inRange and old.workAt~=nil
 		and now-old.workAt<=math.max(1.5,math.min(4,member:GetSecondsPerAttack()+0.5))
 	local distance=GetUnitToLocationDistance(member,objective.location)
-	local mode=member:GetActiveMode()
+	-- 真人实际打到守方目标也算一名响应者，模式与行为评分只属于 Bot。
+	local mode=member:IsBot() and member:GetActiveMode() or BOT_MODE_NONE
 	local moved=old.location and GetUnitToLocationDistance(member,old.location)>48
 	old.location=member:GetLocation()
 	if defendModes[mode] and distance<=1000 and not bound
@@ -128,6 +135,9 @@ function R.Assign(bot,world,inboundFor)
 	local claims,assignments={},{}
 	-- 仅同一份建筑观察内去重：一名Bot不同时占三路/两座建筑的响应名额。
 	for _,objective in ipairs(objectives) do
+		-- 复用本次排序，供慧音选择实际挨打的高地建筑；普通响应名额仍按原规则分配。
+		if not world.siegedHighGround and (kinds[objective.kind] or 0)>=2
+		and (objective.directPressure>0 or objective.recentLoss) then world.siegedHighGround=objective end
 		objective.inbound=inboundFor(objective)
 		local response=R.Select(bot,objective,world,objective.inbound,claims)
 		for id in pairs(response.picks) do

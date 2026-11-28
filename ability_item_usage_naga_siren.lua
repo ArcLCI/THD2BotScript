@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 require(GetScriptDirectory() .. "/thd2_item_usage")
 local J = require(GetScriptDirectory() .. "/THDFuncLib/thd_func")
@@ -79,7 +80,7 @@ end
 
 local function GetVisibleEnemyHeroes()
 	local enemies = {}
-	for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if IsValidEnemyHero(enemy) then
 			table.insert(enemies, enemy)
 		end
@@ -109,7 +110,7 @@ end
 local function GetOwnedIllusions(bot, radius)
 	local illusions = {}
 	local playerID = GetPlayerID(bot)
-	for _, unit in pairs(GetUnitList(UNIT_LIST_ALLIES)) do
+	for _, unit in pairs(UnitScan.Nearby(bot, UNIT_LIST_ALLIES, radius)) do
 		local unitPlayerID = GetPlayerID(unit)
 		local sameOwner = unitPlayerID == playerID
 		if unitPlayerID < 0 or playerID < 0 then

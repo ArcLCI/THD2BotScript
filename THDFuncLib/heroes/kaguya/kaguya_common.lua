@@ -67,7 +67,7 @@ function C.Forecast(bot,target,delay)
     return Prediction.Predict(bot,target,math.max(0,delay))
 end
 function C.Data(bot)
-    bot.THD_KaguyaData=bot.THD_KaguyaData or {nextOrdinary=-90,retryAt=-90,sequence=0}
+    bot.THD_KaguyaData=bot.THD_KaguyaData or {retryAt=-90,sequence=0}
     return bot.THD_KaguyaData
 end
 function C.Log(bot,event,detail)

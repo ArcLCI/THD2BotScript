@@ -11,14 +11,12 @@ local bot = GetBot()
 local botName = bot ~= nil and bot:GetUnitName() or ""
 if bot == nil or bot:IsInvulnerable()
 or not bot:IsHero() or not string.find(botName, "hero") or bot:IsIllusion() then return end
-if not bot.frameProcessTime then bot.frameProcessTime = 0.1 end
 
 local function RefreshBotHandle()
     local fresh = GetBot()
     if fresh == nil or (fresh.IsNull ~= nil and fresh:IsNull()) then return true end
     if fresh:GetUnitName() ~= botName then return true end -- 旧英雄实例不接管新英雄。
     bot = fresh
-    if bot.frameProcessTime == nil then bot.frameProcessTime = 0.1 end
     return false
 end
 
@@ -41,13 +39,7 @@ function AbilityUsageThink()
 	if J.IsTowerEscapeActive(bot) then return end
 	-- 烟/粉发单后必须等到物品消耗或冷却得到确认，英雄技能不得覆盖这段短生命周期。
 	if Consumables.IsCastConfirmationPending(bot) then return end
-	if bot.lastAbilityFrameProcessTime == nil then bot.lastAbilityFrameProcessTime = DotaTime() end
-
-	local abilityThinkInterval = Scheduler.GetLowPowerThinkInterval(bot, bot.frameProcessTime, 1.25, 'ability_usage_generic')
-	if DotaTime() > 30 and (DotaTime() - bot.lastAbilityFrameProcessTime < abilityThinkInterval) and bot.isBear == nil then return end
-
-	bot.lastAbilityFrameProcessTime = DotaTime()
-	Scheduler.ObserveTaskRun(bot, 'ability_usage_generic', abilityThinkInterval)
+	Scheduler.ObserveTaskRun(bot, 'ability_usage_generic', 0)
 	J.PrintActionPressureStats(300)
 	if BotBuild ~= nil then BotBuild.SkillsComplement() end
 end

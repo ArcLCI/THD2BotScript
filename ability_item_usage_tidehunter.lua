@@ -35,13 +35,11 @@ local LANE_TOSS_STATE_DURATION = 1.8
 local LANE_TOSS_MOVE_INTERVAL = 0.20
 local LANE_TOSS_RETRY_DELAY = 4.0
 local LANE_TOSS_SCAN_INTERVAL = 0.30
-local LANE_TOSS_ACTIVE_THINK_INTERVAL = 0.03
 local HERO_TOSS_START_RANGE = 500
 local HERO_TOSS_CHASE_RANGE = 650
 local HERO_TOSS_STATE_DURATION = 1.0
 local HERO_TOSS_MOVE_INTERVAL = 0.15
 local HERO_TOSS_SCAN_INTERVAL = 0.20
-local HERO_TOSS_ACTIVE_THINK_INTERVAL = 0.05
 local HERO_TOSS_RETRY_DELAY = 2.5
 local HERO_TOSS_MIN_REPOSITION = 300
 
@@ -668,12 +666,9 @@ local function TryLaneTowerToss(bot, ability)
 			tower = tower,
 			deadline = now + LANE_TOSS_STATE_DURATION,
 			nextMoveAt = now,
-			nextCheckAt = now,
 		}
 		bot.suikaLaneTowerToss = state
 	end
-	if now < state.nextCheckAt then return true end
-	state.nextCheckAt = now + LANE_TOSS_ACTIVE_THINK_INTERVAL
 
 	local target = state.target
 	local tower = state.tower
@@ -857,13 +852,10 @@ local function TryPreferredEnemyHeroToss(bot, ability, profile)
 			targetPlayerID = targetPlayerID,
 			deadline = now + HERO_TOSS_STATE_DURATION,
 			nextMoveAt = now,
-			nextCheckAt = now,
 		}
 		bot.suikaPreferredEnemyToss = state
 	end
 
-	if now < state.nextCheckAt then return true end
-	state.nextCheckAt = now + HERO_TOSS_ACTIVE_THINK_INTERVAL
 	local target = FindVisibleEnemyHeroByPlayerID(bot, state.targetPlayerID, HERO_TOSS_CHASE_RANGE)
 	if now > state.deadline
 		or target == nil

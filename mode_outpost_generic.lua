@@ -8,7 +8,6 @@ if bot == nil or bot:IsInvulnerable() or not bot:IsHero() or not bot:IsAlive() o
 
 local J = require( GetScriptDirectory()..'/THDFuncLib/thd_func')
 local Utils = require(GetScriptDirectory()..'/THDFuncLib/utils')
-local Timer = require(GetScriptDirectory()..'/thd2_timer')
 
 local OUTPOST_DESIRE_INTERVAL = 1.8
 local OUTPOST_DESIRE_LATE_INTERVAL = 5.0
@@ -135,7 +134,6 @@ function Think()
 	if Actions.Protected(bot) or J.CanNotUseAction(bot) then return end
 	local task=Tasks.Active(bot,'outpost')
 	if not Tasks.Check(bot,'outpost',task~=nil and OutpostSafe(task.target)) then return end
-	if not Timer.ShouldRunBotTask(bot,'outpost_think',0.5,0.05) then return end
 	local target=task.target
 	if GetUnitToUnitDistance(bot,target)>300 then
 		J.ActionMoveToLocation(bot,'outpost_move',target:GetLocation(),0.5,100)

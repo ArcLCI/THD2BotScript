@@ -11,7 +11,7 @@ function S.IsHero(bot)
         and bot:IsHero() and not bot:IsIllusion()
 end
 function S.State(bot)
-    bot.THD_Yasaka=bot.THD_Yasaka or {nextScan=-90,nextDecision=-90,lastExit=-90,serial=0}
+    bot.THD_Yasaka=bot.THD_Yasaka or {nextScan=-90,lastExit=-90,serial=0}
     return bot.THD_Yasaka
 end
 function S.HP(u) return u:GetHealth()/math.max(1,u:GetMaxHealth()) end

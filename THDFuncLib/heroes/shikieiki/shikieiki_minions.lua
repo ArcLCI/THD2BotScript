@@ -16,9 +16,7 @@ function M.Think(bot,unit)
     if not Shikieiki.IsHero(bot) or not unit or unit:IsNull() or not unit:IsAlive()
         or unit:GetTeam()~=bot:GetTeam() or unit:GetPlayerID()~=bot:GetPlayerID() or unit:GetUnitName()~=bot:GetUnitName()
         or not unit:IsMinion() or not unit:IsIllusion() then return false end
-    local s=states[unit] or {nextScan=-90,nextMove=-90};states[unit]=s
-    if DotaTime()<s.nextScan then return true end
-    s.nextScan=DotaTime()+0.3
+    local s=states[unit] or {nextMove=-90};states[unit]=s
     Shikieiki.ObserveMinion(bot,unit)
     if unit:IsUsingAbility() or unit:IsChanneling() then Trace(bot,unit,s,'busy');return true end
     -- 归属检查先于所有Action；撤退时解除集火，其余随从交回通用入口。

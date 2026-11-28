@@ -21,6 +21,9 @@ local BACKPACK_READY_MARGIN = 0.25 -- 避开引擎冷却恰好到点但本帧仍
 
 -- kind 只描述 Bot API 的施法入口；具体使用时机仍由请求方决定。
 local REGISTRY = {
+	-- 永久属性消耗仍由英雄决定时机；这里只复用换入、背包冷却与消耗确认。
+	item_mushroom_kebab = {kind = 'entity', keepPriority = 20},
+	item_UFO = {kind = 'entity', keepPriority = 80},
 	item_clarity = {kind = 'entity', keepPriority = 10},
 	item_flask = {kind = 'entity', keepPriority = 10},
 	item_smoke_of_deceit = {kind = 'none', keepPriority = 30},
@@ -283,6 +286,7 @@ end
 
 -- 以实际观察到离开副包为起点，不把整理拦截或IsFullyCastable当作六秒已结束。
 -- 跨请求记住物品句柄的副包来源，覆盖主栏耗尽后引擎自动补入另一组的情况。
+-- 被动观测全部物品，供英雄主动装备共用；同名物品分别计时，不申请换位租约。
 function M.ObserveInventory(bot)
 	local now=Now()
 	local history=inventoryHistory[bot]
@@ -291,12 +295,20 @@ function M.ObserveInventory(bot)
 	history.at=now
 	for slot=MAIN_SLOT_MIN,BACKPACK_SLOT_MAX do
 		local item=bot:GetItemInSlot(slot)
-		if item and REGISTRY[item:GetName()] then
+		if item then
 			local record=history.items[item] or {};history.items[item]=record
 			if slot>=BACKPACK_SLOT_MIN then record.backpack=true;record.readyAt=nil
 			elseif record.backpack then record.backpack=false;record.readyAt=now+BACKPACK_READY_DELAY+BACKPACK_READY_MARGIN end
 		end
 	end
+end
+-- 仅判断当前主栏物品是否已过换入禁用期；调用方仍负责普通冷却和施法条件。
+function M.IsBackpackReady(bot,item)
+	M.ObserveInventory(bot)
+	local _,slot=FindHandle(bot,item)
+	if slot<MAIN_SLOT_MIN or slot>MAIN_SLOT_MAX then return false end
+	local record=inventoryHistory[bot].items[item]
+	return not record or not record.readyAt or Now()>=record.readyAt
 end
 local function BackpackReady(state,item,slot)
 	local history=inventoryHistory[state.bot]

@@ -1,9 +1,11 @@
--- 首轮沿固定分组和目标单向推进；按实际支援与敌情决定争夺，任务所有权仍由mode_task持有。
+-- 天辉按分路争符，夜魇全队争夺同一符点；个人动作仍由 mode_task 提交。
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local J = require(GetScriptDirectory()..'/THDFuncLib/thd_func')
 local LaneAssignment = require(GetScriptDirectory()..'/THDFuncLib/modes/laning/lane_assignment')
 local Geometry = require(GetScriptDirectory()..'/THDFuncLib/modes/evasive/avoidance_geometry')
+local TowerSafety = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/tower_safety')
 local Wasteland = require(GetScriptDirectory()..'/THDFuncLib/modes/rune/wasteland_config')
-local O = {VERSION='OPENING-MID-LEASH-20261108-R1', DEADLINE=12, PICKUP_END=8, COMBAT_END=30}
+local O = {VERSION='OPENING-DIRE-CONTEST-20261128-R3', DEADLINE=12, PICKUP_END=8, COMBAT_END=30, CHECK_END=45}
 local HEALTH_TO_ADVANCE = 0.65
 local OBSERVATION_INTERVAL = 0.25
 local AMBUSH_CLEAR_SECONDS = 4
@@ -26,7 +28,7 @@ local function UnavailableReason(unit)
 	if unit:IsRooted() then return 'rooted' end
 	if unit:IsNightmared() then return 'nightmared' end
 	-- 规避短步本身不能把队友永远排除在支援人数外；明确进入原生Retreat才按撤退计。
-	if unit:GetActiveMode()==BOT_MODE_RETREAT then return 'retreating' end
+	if unit:IsBot() and unit:GetActiveMode()==BOT_MODE_RETREAT then return 'retreating' end
 end
 local function Lane(unit)
 	local lane=unit:GetAssignedLane()
@@ -167,7 +169,7 @@ local function Observe(bot,plan,fresh)
 	local lower=GetRuneSpawnLocation(RUNE_POWERUP_2)
 	local sight={at=now,key=plan.key,enemies={},enemyIDs={},visible={},recentIDs={},lowerIDs={},lowerCount=0,recentCount=0,nearest=math.huge}
 	-- 只扫描Bot可见的英雄小表，整个观察只服务首轮；不读取游戏侧全局敌人。
-	for _,enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+	for _,enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 		if EnemyVisible(enemy) and not sight.visible[enemy:GetPlayerID()] then
 			local point,id=enemy:GetLocation(),enemy:GetPlayerID()
 			if id>=0 then sight.visible[id]=point end
@@ -304,6 +306,203 @@ local function GroupStatus(bot,plan,sight,roster)
 end
 local function Outcome(status,reason) return {status=status,reason=reason} end
 
+local openingSpots={RUNE_BOUNTY_1,RUNE_BOUNTY_2,RUNE_POWERUP_1,RUNE_POWERUP_2}
+local function DireAssignment(bot)
+	local fort=GetAncient(TEAM_DIRE)
+	if not fort or fort:IsNull() then return nil end
+	local marker=fort:GetModifierByName('modifier_thd2_dire_opening_rune')
+	local layout=bot.THD_DireOpeningLayout
+	local packet=marker and marker>=0 and fort:GetModifierStackCount(marker) or 0
+	local slot=packet>0 and packet%4 or (layout and layout.slot or 1)
+	local roster=math.floor(packet/4)
+	if layout and layout.slot==slot then return layout,roster end
+	local home=fort:GetLocation()
+	local homeKey=NearestRune(home,{RUNE_BOUNTY_1,RUNE_BOUNTY_2})
+	local key=slot==2 and RUNE_POWERUP_1 or slot==3 and RUNE_POWERUP_2 or homeKey
+	local point=key and GetRuneSpawnLocation(key)
+	if not point then return nil end
+	-- 全员同点，在己方一侧错开站位；人类玩家不占用指定拾取者名额。
+	local offset=(bot:GetPlayerID()%5-2)*40
+	local stage=Towards(point,home,70,offset)
+	layout={slot=slot,key=key,point=point,stage=IsLocationPassable(stage) and stage or point,homeKey=homeKey,
+		otherRiver=slot==2 and RUNE_POWERUP_2 or RUNE_POWERUP_1}
+	bot.THD_DireOpeningLayout=layout
+	return layout,roster
+end
+
+-- 从队友散团时的实际位置出发，比较“经符点回分路线塔”比直接回线多走的距离。
+local function AssignDireCheck(bot,layout,mask)
+	local ownID=bot:GetPlayerID()
+	if math.floor(mask/2^ownID)%2~=1 then layout.checkKey=false;return end
+	local home=layout.homeKey and GetRuneSpawnLocation(layout.homeKey)
+	local river=GetRuneSpawnLocation(layout.otherRiver)
+	if not home or not river then return end
+	local runners={}
+	local remaining=mask
+	for index=1,#GetTeamPlayers(TEAM_DIRE) do
+		local member=GetTeamMember(index)
+		local id=member and not member:IsNull() and member:GetPlayerID()
+		if id and id>=0 and math.floor(remaining/2^id)%2==1 then
+			local marker=member:GetModifierByName('modifier_thd2_dire_opening_check_origin')
+			local packed=marker and marker>=0 and member:GetModifierStackCount(marker) or 0
+			-- 名单和坐标可能先后可读；等坐标到齐再派单，避免两个 Bot 按不同的名单作决定。
+			if packed<=0 then return end
+			packed=packed-1
+			local origin=Vector(packed%32768-16384,math.floor(packed/32768)-16384,0)
+			local lane=Lane(member)
+			local anchor=Anchor(lane)
+			local direct=Geometry.Distance(origin,anchor)
+			runners[#runners+1]={id=id,lane=lane,origin=origin,
+				home=Geometry.Distance(origin,home)+Geometry.Distance(home,anchor)-direct,
+				river=Geometry.Distance(origin,river)+Geometry.Distance(river,anchor)-direct}
+			remaining=remaining-2^id
+		end
+	end
+	if remaining~=0 then return end
+	-- 平局按 PlayerID，避免各 Bot 的队内枚举顺序影响结果。
+	table.sort(runners,function(a,b) return a.id<b.id end)
+	local homeRunner,riverRunner,best=nil,nil,math.huge
+	for _,a in ipairs(runners) do
+		for _,b in ipairs(runners) do
+			local cost=a.home+b.river
+			if a~=b and cost<best then homeRunner,riverRunner,best=a,b,cost end
+		end
+	end
+	if #runners==1 then
+		local only=runners[1]
+		local homeEmpty=IsLocationVisible(home) and GetRuneStatus(layout.homeKey)==RUNE_STATUS_MISSING
+		local riverEmpty=IsLocationVisible(river) and GetRuneStatus(layout.otherRiver)==RUNE_STATUS_MISSING
+		if not homeEmpty and (riverEmpty or only.home<=only.river) then homeRunner=only
+		elseif not riverEmpty then riverRunner=only end
+	end
+	layout.checkKey=false
+	local runner,detour
+	if homeRunner and homeRunner.id==ownID then
+		layout.checkKey,runner,detour=layout.homeKey,homeRunner,homeRunner.home
+	elseif riverRunner and riverRunner.id==ownID then
+		layout.checkKey,runner,detour=layout.otherRiver,riverRunner,riverRunner.river
+	end
+	if runner then
+		layout.checkLane=runner.lane
+		print(string.format('[BOT][DireOpeningCheck] event=assigned time=%.2f pid=%d lane=%d rune=%d origin_x=%.0f origin_y=%.0f detour=%.0f revision=%s',
+			DotaTime(),ownID,runner.lane,layout.checkKey,runner.origin.x,runner.origin.y,detour,O.VERSION))
+	end
+end
+
+function O.IsDireCheckSite(bot,key)
+	local now=DotaTime()
+	if GetTeam()~=TEAM_DIRE or now<O.PICKUP_END or now>=O.CHECK_END then return false end
+	local layout=DireAssignment(bot)
+	return layout and layout.slot~=1 and (key==layout.homeKey or key==layout.otherRiver)
+end
+
+local function CloseDireCheck(bot,layout,reason)
+	if not layout or layout.checkDone or not layout.checkKey then return end
+	layout.checkDone=true
+	print(string.format('[BOT][DireOpeningCheck] event=end time=%.2f pid=%d lane=%d rune=%d reason=%s',
+		DotaTime(),bot:GetPlayerID(),layout.checkLane,layout.checkKey,reason))
+end
+
+function O.CheckPlan(bot,active)
+	if active and active.pickupIssuedAt then return Copy(active) end
+	local now=DotaTime()
+	if now>=O.CHECK_END or not bot:IsAlive() then return active,Outcome('COMPLETE','opening_check_ended') end
+	local layout,mask=DireAssignment(bot)
+	if not layout or layout.slot==1 or mask==0 or layout.checkDone then return active,Outcome('INVALID','opening_check_closed') end
+	if layout.checkKey==nil then AssignDireCheck(bot,layout,mask) end
+	if not layout.checkKey then return active,Outcome('INVALID','opening_check_unassigned') end
+	local key=layout.checkKey
+	local point=GetRuneSpawnLocation(key)
+	local distance=GetUnitToLocationDistance(bot,point)
+	local visible,status=IsLocationVisible(point),GetRuneStatus(key)
+	if visible and (status==RUNE_STATUS_MISSING or (distance<=80 and status~=RUNE_STATUS_AVAILABLE)) then
+		CloseDireCheck(bot,layout,'opening_check_no_rune')
+		return active,Outcome('COMPLETE','opening_check_no_rune')
+	end
+	if visible and status==RUNE_STATUS_AVAILABLE then
+		local kind=GetRuneType(key)
+		if kind~=RUNE_BOUNTY and kind~=RUNE_INVALID then
+			CloseDireCheck(bot,layout,'opening_check_other_rune')
+			return active,Outcome('COMPLETE','opening_check_other_rune')
+		end
+	end
+	if J.GetHP(bot)<0.55 or J.IsRetreating(bot) or bot:WasRecentlyDamagedByAnyHero(2)
+	or bot:WasRecentlyDamagedByTower(2) or #bot:GetNearbyHeroes(950,true,BOT_MODE_NONE)>0
+	or (visible and #J.GetEnemiesNearLoc(point,850)>0)
+	or now+(distance-150)/math.max(1,bot:GetCurrentMovementSpeed())>=O.CHECK_END then
+		return active,Outcome('INVALID','opening_check_unsafe_or_late')
+	end
+	local plan=Copy(active)
+	plan.kind,plan.openingGroup,plan.openingRole='opening','dire_check','picker'
+	plan.key,plan.openingRuneLocation,plan.location=key,point,point
+	plan.openingLane,plan.openingPicker=layout.checkLane,bot:GetPlayerID()
+	plan.deadline,plan.arrivalRadius,plan.stallSeconds=O.CHECK_END,32,6
+	plan.openingJourneyIndex=2
+	plan.phase=visible and status==RUNE_STATUS_AVAILABLE and distance<=150 and 'take' or 'travel'
+	plan.reason,plan.score='opening_check_'..plan.phase,0.82
+	return plan
+end
+
+function O.DireCanTake(bot,key,point)
+	local now=DotaTime()
+	if now<0 or now>=O.PICKUP_END or GetUnitToLocationDistance(bot,point)>150
+	or not IsLocationVisible(point) or GetRuneStatus(key)~=RUNE_STATUS_AVAILABLE then return false end
+	-- 7.38 首轮四点均刷赏金；API尚未给出类型时仍须看见这个点确有可用符。
+	local kind=GetRuneType(key)
+	return (kind==RUNE_BOUNTY or kind==RUNE_INVALID) and not bot:IsRooted() and not J.CanNotUseAction(bot)
+		and Geometry.ValidateLocalTerrainSegment(bot:GetLocation(),point,true)
+end
+local function DirePlan(bot,active)
+	if active and active.pickupIssuedAt then return Copy(active) end
+	local layout=DireAssignment(bot)
+	if not layout then return nil,Outcome('INVALID','opening_no_assignment') end
+	local plan=Copy(active)
+	local now=DotaTime()
+	plan.kind,plan.openingGroup,plan.openingRole='opening','dire_all','picker'
+	plan.openingLane,plan.openingPicker=LANE_MID,bot:GetPlayerID()
+	plan.key,plan.openingRuneLocation=layout.key,layout.point
+	plan.deadline,plan.arrivalRadius,plan.stallSeconds=O.DEADLINE,32,6
+	plan.openingStage,plan.openingJourneyIndex=layout.stage,2
+	if now>=O.PICKUP_END then return plan,Outcome('COMPLETE','opening_to_lane') end
+	if J.IsSeriouslyRetreating(bot) or bot:WasRecentlyDamagedByTower(2) then
+		return plan,Outcome('INVALID','opening_emergency_retreat')
+	end
+	local enemy,towers
+	for _,unit in ipairs(bot:GetNearbyHeroes(1000,true,BOT_MODE_NONE)) do
+		if EnemyVisible(unit) and J.CanBeAttacked(unit) then
+			towers=towers or TowerSafety.Observe(bot,'rune_opening')
+			if towers.available and Geometry.ValidateMovementSegment(bot:GetLocation(),unit:GetLocation(),towers.towers,96) then
+				enemy=unit;break
+			end
+		end
+	end
+	-- 战斗只借脚下这一次拾取；符还没刷、还需绕路或正在施法就继续接敌。
+	local take=O.DireCanTake(bot,layout.key,layout.point)
+	if enemy and not take and now>=0 then
+		for _,key in ipairs(openingSpots) do
+			local point=GetRuneSpawnLocation(key)
+			if key~=layout.key and point and O.DireCanTake(bot,key,point) then
+				plan.key,plan.openingRuneLocation,take=key,point,true;break
+			end
+		end
+	end
+	plan.openingEnemy=enemy or false
+	if take then
+		plan.phase,plan.location,plan.score='take',plan.openingRuneLocation,0.99
+	elseif enemy then
+		-- 原生Attack可直接接管；尚未接管时由当前模式打可见目标。
+		plan.phase,plan.location,plan.score='fight',enemy:GetLocation(),0.82
+	elseif now>=1.5 and IsLocationVisible(layout.point) and GetRuneStatus(layout.key)==RUNE_STATUS_MISSING then
+		return plan,Outcome('COMPLETE','opening_rune_absent')
+	else
+		plan.location=now>=0 and layout.point or layout.stage
+		plan.phase=GetUnitToLocationDistance(bot,plan.location)<=plan.arrivalRadius and 'wait' or 'travel'
+		plan.score=0.88
+	end
+	plan.reason='opening_dire_'..plan.phase
+	return plan
+end
+
 function O.InWindow()
 	return DotaTime()<O.DEADLINE and (GetGameState()==GAME_STATE_PRE_GAME or GetGameState()==GAME_STATE_GAME_IN_PROGRESS)
 end
@@ -316,10 +515,12 @@ function O.Valid(task)
 	return true
 end
 function O.Evaluate(bot,active,fresh)
+	if active and active.openingGroup=='dire_check' then return O.CheckPlan(bot,active) end
 	local memo=bot.THD_OpeningRune or {}
 	local plan=Copy(active or memo.seed)
 	if memo.done then return plan,Outcome('COMPLETE','opening_finished') end
 	if not O.InWindow() and not plan.pickupIssuedAt then return plan,Outcome('COMPLETE','opening_deadline') end
+	if GetTeam()==TEAM_DIRE and bot:IsAlive() then return DirePlan(bot,active) end
 	if not bot:IsAlive() or (bot:GetLevel()>1 and not plan.pickupIssuedAt) then return plan,Outcome('COMPLETE','opening_finished') end
 	local roster=Roster()
 	if not plan.kind then plan=NewPlan(bot,roster) end
@@ -403,6 +604,7 @@ function O.CombatContext(bot,heldArea)
 	if now<-60 or now>=O.COMBAT_END or (state~=GAME_STATE_PRE_GAME and state~=GAME_STATE_GAME_IN_PROGRESS) then return nil end
 	local seed=bot.THD_OpeningRune and bot.THD_OpeningRune.seed
 	if not seed or not bot:IsAlive() then return nil end
+	if seed.openingGroup=='dire_all' or seed.openingGroup=='dire_check' then return nil end
 	local target=bot:GetAttackTarget()
 	if not EnemyVisible(target) then target=bot:GetTarget() end
 	local targetPoint=EnemyVisible(target) and target:GetLocation() or nil
@@ -441,7 +643,16 @@ function O.CombatContext(bot,heldArea)
 end
 function O.Commit(bot,task)
 	local memo=bot.THD_OpeningRune or {}
-	if not memo.seed then
+	if task.openingGroup=='dire_all' or task.openingGroup=='dire_check' then
+		-- 夜魇只冻结已经提交的目标编号。敌情、战斗阶段和实际拾取点每次执行重新核实。
+		if not memo.seed or memo.seed.key~=task.key or memo.seed.openingGroup~=task.openingGroup then
+			memo.planSequence=(memo.planSequence or 0)+1
+			memo.seed={openingGroup=task.openingGroup,key=task.key,openingLane=task.openingLane,openingPlanID=memo.planSequence}
+			if task.openingGroup=='dire_check' then
+				print(string.format('[BOT][DireOpeningCheck] event=start time=%.2f pid=%d lane=%d rune=%d',DotaTime(),bot:GetPlayerID(),task.openingLane,task.key))
+			end
+		end
+	elseif not memo.seed then
 		memo.planSequence=(memo.planSequence or 0)+1
 		memo.seed={}
 		for _,key in ipairs({'kind','key','deadline','arrivalRadius','stallSeconds','openingLane','openingGroup',
@@ -452,13 +663,20 @@ function O.Commit(bot,task)
 	-- seed只存不可变分配；行程游标、阶段、进符标记始终留在同一活动任务上。
 	for key,value in pairs(memo.seed) do task[key]=value end
 	bot.THD_OpeningRune=memo
-	if not task.openingLeg or Geometry.Distance(task.openingLeg,task.location)>100 then
+	if (task.openingCommittedPhase=='fight' and task.phase~='fight')
+	or not task.openingLeg or Geometry.Distance(task.openingLeg,task.location)>100 then
 		task.openingLeg=task.location;task.bestDistance=nil;task.progressAt=DotaTime()
 		task.openingRoute=nil;task.openingWait='await_first_move'
 	end
 end
 function O.Finish(bot,task,outcome)
 	if not task or task.kind~='opening' then return end
+	if task.openingGroup=='dire_check' then
+		CloseDireCheck(bot,bot.THD_DireOpeningLayout,outcome.reason)
+		return
+	end
+	-- 夜魇遇敌让原生战斗接手后，刷新瞬间仍可在同一开局窗口拾取脚下赏金。
+	if task.openingGroup=='dire_all' and outcome.reason=='mode_end_unavailable' and not task.pickupIssuedAt then return end
 	local memo=bot.THD_OpeningRune or {}
 	-- 成功、危险、失效或模式切出都关闭首轮；没有受压恢复和第二次接管。
 	memo.done=true;memo.reason=outcome.reason

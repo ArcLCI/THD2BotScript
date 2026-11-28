@@ -62,18 +62,23 @@ local function Publish(bot,s,now)
     s.stage='zone_module'
     s.legacySanae=Zones.SANAE_LEGACY_AVOIDANCE_ENABLED
     s.stage='bridge_lookup'
-    local bridge=_G.__THDSkillPathPublishR1
+    local timed=type(_G.__THDSkillPathPublishR3)=='function'
+    local bridge=timed and _G.__THDSkillPathPublishR3 or _G.__THDSkillPathPublishR1
     if type(bridge)~='function' then return Reject(s,'bridge_unavailable',type(bridge)) end
     s.stage='zone_snapshot'
     -- 保留完整Get；GetLegacy对早苗的过滤不能反过来清空原生输入。
     local all=Zones.Get(bot);local selected={}
     for _,z in ipairs(all) do
-        if z.abilityId=='ability_thdots_sanae01' and z.expiresAt>now then selected[#selected+1]=z end
+        if (z.abilityId=='ability_thdots_sanae01' and z.expiresAt>now)
+        or (timed and s.mode~=BOT_MODE_EVASIVE_MANEUVERS and not bot.THD_SkillEscapeActive
+            and z.impactAt and z.impactAt>now and (z.abilityId=='ability_thdots_tojiko02' or z.abilityId=='ability_thdots_tojiko04')) then
+            selected[#selected+1]=z
+        end
     end
     s.zoneCount=#selected
     if #selected>16 then return Reject(s,'zone_budget',#selected) end
     s.stage='bot_values'
-    local health=bot:GetHealth();local speed=bot:GetCurrentMovementSpeed()
+    local health=bot:GetHealth();local walkSpeed=bot:GetCurrentMovementSpeed();local speed=walkSpeed
     if bot:HasModifier('modifier_thdots_sanae01_slow') then speed=speed/0.60 end
     local hull=bot:GetBoundingRadius();local damage=bot:GetActualIncomingDamage(100,DAMAGE_TYPE_MAGICAL)
     if not Finite(health) or not Finite(speed) or not Finite(hull) or not Finite(damage) then return Reject(s,'nonfinite_bot_values') end
@@ -83,16 +88,25 @@ local function Publish(bot,s,now)
     s.stage='serialize'
     if s.sequence>=9007199254740991 then return Reject(s,'sequence_exhausted') end
     s.sequence=s.sequence+1
-    local fields={string.format('1 %.0f %.6f %.3f %.3f %.3f %.3f %d',s.sequence,now,health,speed,hull,damage,#selected)}
+    local fields={string.format('%d %.0f %.6f %.3f %.3f %.3f %.3f',timed and 3 or 1,s.sequence,now,health,speed,hull,damage)}
+    if timed then fields[#fields+1]=string.format('%.3f',walkSpeed) end
+    fields[#fields+1]=tostring(#selected)
+    local hasBurst=false
     for _,z in ipairs(selected) do
-        local id=tonumber(string.match(z.key,'^sanae01:(%d+)$'))
+        local id=tonumber(string.match(z.key,':(%d+)$'))
         if id==nil or id<1 or id>2147483647 then return Reject(s,'zone_id_invalid',z.key) end
         if not Finite(z.center.x) or not Finite(z.center.y) or not Finite(z.radius) or not Finite(z.expiresAt) then return Reject(s,'nonfinite_zone',z.key) end
         if math.abs(z.center.x)>30000 or math.abs(z.center.y)>30000 or z.radius<=0 or z.radius>2000 or z.expiresAt-now>10 then
             return Reject(s,'zone_out_of_range',z.key)
         end
-        fields[#fields+1]=string.format('%.0f %.6f %.6f %.6f %.6f',id,z.center.x,z.center.y,z.radius,z.expiresAt-now)
+        fields[#fields+1]=string.format('%.0f %.6f %.6f %.6f %.6f',id,z.center.x,z.center.y,z.radius,(z.impactAt or z.expiresAt)-now)
+        if timed then
+            local kind=z.abilityId=='ability_thdots_tojiko02' and 2 or z.abilityId=='ability_thdots_tojiko04' and 4 or 0
+            fields[#fields+1]=tostring(kind)
+            hasBurst=hasBurst or kind~=0
+        end
     end
+    if timed then fields[#fields+1]=string.format('%.3f',hasBurst and bot:GetArmor() or 0) end
     -- 兼容尾字段只标记发布实例队伍；R1入口及1/2回执语义保持。
     fields[#fields+1]=tostring(s.publisherTeam)
     local payload=table.concat(fields,' ')

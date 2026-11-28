@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 require(GetScriptDirectory() .. "/thd2_item_usage")
@@ -298,7 +299,7 @@ end
 
 local function IsEnemyTowerDanger(bot, location)
 	if UNIT_LIST_ENEMY_BUILDINGS == nil then return false end
-	for _, building in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _, building in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if building ~= nil and SafeCall(building, "IsAlive", true)
 		and SafeCall(building, "CanBeSeen", true)
 		and SafeCall(building, "IsTower", true)
@@ -466,7 +467,7 @@ local function GetLineCandidates(bot, profile, ability)
 	local buildingMana = profile == BotProfile.SUPPORT and 0.35 or 0.7
 	if GetMP(bot) >= buildingMana and #GetVisibleEnemies(bot, NITORI02_LENGTH, false) == 0 then
 		local enemyBuildings = UNIT_LIST_ENEMY_BUILDINGS ~= nil
-			and GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)
+			and UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)
 			or SafeCall(bot, "GetNearbyTowers", {}, NITORI02_LENGTH, true)
 		AddUnits(enemyBuildings, 2, "building")
 	end

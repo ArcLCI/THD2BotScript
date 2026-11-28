@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Control = require(GetScriptDirectory()..'/THDFuncLib/control_advice')
@@ -168,7 +169,7 @@ local function FindRetreatTarget(bot, ability, requireSerious)
 	if requireSerious and not J.IsSeriouslyRetreating(bot, YUUKA_EX2) then return nil end
 	local enemies = GetVisibleEnemies(bot, 1200, true)
 	if UNIT_LIST_ENEMY_BUILDINGS ~= nil then
-		for _, building in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+		for _, building in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 			if building ~= nil and building.IsNull ~= nil and not building:IsNull()
 			and building.IsAlive ~= nil and building:IsAlive()
 			and building.CanBeSeen ~= nil and building:CanBeSeen()

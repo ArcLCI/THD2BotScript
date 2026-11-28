@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
 local Retreat = {}
 local Capabilities = require(GetScriptDirectory()..'/THDFuncLib/modes/retreat/aba_retreat_capabilities')
@@ -169,7 +170,7 @@ end
 local function CollectThreateningTowers(bot, incoming)
 	local towers = {}
 	-- 原生 GetNearbyTowers 最大只支持 1600；使用建筑列表保留 1800 的塔威胁检测范围。
-	for _, tower in pairs(GetUnitList(UNIT_LIST_ENEMY_BUILDINGS)) do
+	for _, tower in pairs(UnitScan.Units(UNIT_LIST_ENEMY_BUILDINGS)) do
 		if CanInspectUnit(tower)
 		and tower.IsTower ~= nil
 		and tower:IsTower()
@@ -647,7 +648,7 @@ end
 local function GetNonHeroPredictedDamage(bot, horizon, protection)
 	local threat = { predictedDamage = 0, rawPredictedDamage = 0 }
 	local botDefense = CombatPower.GetDefenseSnapshot(bot)
-	for _, creep in pairs(GetUnitList(UNIT_LIST_ENEMIES)) do
+	for _, creep in pairs(UnitScan.Nearby(bot, UNIT_LIST_ENEMIES, 1200)) do
 		if CanInspectUnit(creep)
 		and not creep:IsHero()
 		and not creep:IsTower()

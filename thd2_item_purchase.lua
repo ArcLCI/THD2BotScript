@@ -59,10 +59,9 @@ end
 local runnerSeedIDCounter = {}
 local lastrunnerSeedID = {}
 
-local last_purchase = {}
-local last_purchased = {}
 local purchase_retry_time = {}
 local consumable_purchase_retry_time = {}
+local prerequisite_delivery_retry_time = {}
 
 THD_BOT_EDIBLE_PURCHASE_ENABLED = THD_BOT_EDIBLE_PURCHASE_ENABLED or false
 THD_BOT_EDIBLE_PURCHASE_LIMIT = THD_BOT_EDIBLE_PURCHASE_LIMIT or 0
@@ -133,6 +132,64 @@ local function HasCarriedInventorySpace(unit)
 	if unit == nil then return false end
 	for slot = 0, 8 do
 		if unit:GetItemInSlot(slot) == nil then return true end
+	end
+	return false
+end
+
+local function GetPurchaseCourier(bot)
+	for index = 0, GetNumCouriers() - 1 do
+		local courier = GetCourier(index)
+		if courier ~= nil and not courier:IsNull() and courier:IsAlive()
+			and courier:GetPlayerID() == bot:GetPlayerID() then
+			return courier
+		end
+	end
+end
+
+local function HasDeliveryItem(holder, first, last, itemName, components)
+	for slot = first, last do
+		local item = holder:GetItemInSlot(slot)
+		if item ~= nil then
+			local name = item:GetName()
+			if name == itemName then return true end
+			if components then
+				for _, part in ipairs(components) do
+					if name == part then return true end
+				end
+			end
+		end
+	end
+	return false
+end
+
+local function TryDeliverPurchasePrerequisite(bot, runnerSeed, itemName, components, courier)
+	if itemName == nil or not bot:IsAlive() then return end
+	-- 满包时仍可尝试交付能与身上材料合成的散件，避免最后一张制作书滞留。
+	if not HasCarriedInventorySpace(bot)
+		and (not components or not HasDeliveryItem(bot, 0, 8, itemName, components)) then return end
+	local now = RealTime()
+	if now < (prerequisite_delivery_retry_time[runnerSeed] or -9999) then return end
+	courier = courier or GetPurchaseCourier(bot)
+	if not courier then return end
+	local state = GetCourierState(courier)
+	if state ~= COURIER_STATE_AT_BASE and state ~= COURIER_STATE_IDLE then return end
+	-- 合成等待也可补送散件；已在运输中的信使继续原任务。
+	local aboard = HasDeliveryItem(courier, 0, 8, itemName, components)
+	if not aboard and not HasDeliveryItem(bot, 9, 14, itemName, components) then return end
+	prerequisite_delivery_retry_time[runnerSeed] = now + 5
+	bot:ActionImmediate_Courier(courier, aboard and COURIER_ACTION_TRANSFER_ITEMS
+		or COURIER_ACTION_TAKE_AND_TRANSFER_ITEMS)
+	print(string.format('%d[ItemPurchase] prerequisite_delivery item=%s t=%.3f evidence=attempt',
+		bot:GetPlayerID(), itemName, DotaTime()))
+end
+
+local function PurchaseAssemblyReady(bot, runnerSeed, itemName)
+	-- 任一自有栏位出现成品即放行；制作书本身不能证明合成。
+	if HasDeliveryItem(bot, 0, 14, itemName) then return true end
+	local courier = GetPurchaseCourier(bot)
+	if courier then
+		if HasDeliveryItem(courier, 0, 8, itemName) then return true end
+		TryDeliverPurchasePrerequisite(bot, runnerSeed, itemName, GetComponents(itemName), courier)
 	end
 	return false
 end
@@ -223,27 +280,17 @@ local function CanPurchaseEdibleImmediate(runnerSeed, itemName)
 	return true
 end
 
-function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
+function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID,canPurchase,assemblyAfter)
 
 	local tableItemsToBuyFullList = GetFullPurchaseList(tableItemsToBuy)
 	if not tableItemsToBuyFullList then
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:229") end; return -1
 	end
 
-	if not last_purchased[runnerSeedID] then
-		if last_purchase[runnerSeedID] == nil then
-			last_purchase[runnerSeedID] = RealTime() + GetBot():GetPlayerID()*0.1
-		end
-
-		if last_purchase[runnerSeedID] + 5 < RealTime() then
-			-- print(runnerSeedID .. ' still thinking.')
-			last_purchase[runnerSeedID] = RealTime()
-		else
-			if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:241") end; return -1
-		end
-	end
-
 	local npcBot = GetBot()
+	-- 购买决策随原生回调检查；API 失败时仍沿用原有重试策略。
+	local nativeFrequency = npcBot:GetUnitName() == 'npc_dota_hero_legion_commander'
+
 	local nextPurchase
 
 	--basic checking
@@ -278,7 +325,6 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 	end
 	-- 启用的战术消耗品补货必须先于常规出装完成后的提前返回，确保粉等资源仍可持续补充。
 	if TryPurchaseRoamConsumable(npcBot, runnerSeed) then
-		last_purchased[runnerSeedID] = false
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:281") end; return -1
 	end
 
@@ -296,12 +342,27 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 		return -1
 	end]]--
 
-	local sNextItem = tableItemsToBuyFullList[GetNowEquipment(runnerSeed)]
+	local purchaseIndex = GetNowEquipment(runnerSeed)
+	local sNextItem = tableItemsToBuyFullList[purchaseIndex]
+	local required = assemblyAfter and assemblyAfter[tableItemsToBuyFullList[purchaseIndex-1]]
+	if required and not PurchaseAssemblyReady(npcBot,runnerSeed,required) then
+		npcBot:SetNextItemPurchaseValue(GetItemCost(sNextItem))
+		return -1
+	end
+	-- 可选只读前置条件可返回待送达物品；等待期间仍由共享入口补交付，不推进购买进度。
+	if canPurchase~=nil then
+		local ready, deliveryItem = canPurchase(npcBot,sNextItem)
+		if not ready then
+			TryDeliverPurchasePrerequisite(npcBot,runnerSeed,deliveryItem)
+			npcBot:SetNextItemPurchaseValue(GetItemCost(sNextItem))
+			return -1
+		end
+	end
 	if not CanPurchaseEdibleImmediate(runnerSeed, sNextItem) then
 		npcBot:SetNextItemPurchaseValue( 0 )
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:301") end; return -1
 	end
-	if purchase_retry_time[runnerSeed] ~= nil and RealTime() < purchase_retry_time[runnerSeed] then
+	if not nativeFrequency and purchase_retry_time[runnerSeed] ~= nil and RealTime() < purchase_retry_time[runnerSeed] then
 		npcBot:SetNextItemPurchaseValue( GetItemCost( sNextItem ) )
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:305") end; return -1
 	end
@@ -309,7 +370,7 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 	if ( npcBot:GetGold() >= GetItemCost( sNextItem ) )
 	then
 		-- 成交记录保留本次物品；推进后的下一材料单列，末项也要有成功回执。
-		local purchaseItem, purchaseIndex = sNextItem, GetNowEquipment(runnerSeed)
+		local purchaseItem = sNextItem
 		local goldBefore, purchaseCost = npcBot:GetGold(), GetItemCost(purchaseItem)
 		print(string.format('%d[ItemPurchase] purchasing %s revision=R5 t=%.3f index=%d total=%d gold_before=%d cost=%d evidence=attempt',
 			npcBot:GetPlayerID(),purchaseItem,DotaTime(),purchaseIndex,#tableItemsToBuyFullList,goldBefore,purchaseCost))
@@ -327,13 +388,9 @@ function ConsiderItemPurchase(tableItemsToBuy,runnerSeedID)
 			print(string.format('%d[ItemPurchase] purchased %s revision=R5 t=%.3f index=%d total=%d next=%s gold_before=%d gold_after=%d result=%s evidence=purchase_api_success_not_delivery',
 				npcBot:GetPlayerID(),purchaseItem,DotaTime(),purchaseIndex,#tableItemsToBuyFullList,
 				sNextItem or 'none',goldBefore,npcBot:GetGold(),tostring(purchaseResult)))
-			last_purchased[runnerSeedID] = true
 		else
-			purchase_retry_time[runnerSeed] = RealTime() + 3.0
-			last_purchased[runnerSeedID] = false
+			if not nativeFrequency then purchase_retry_time[runnerSeed] = RealTime() + 3.0 end
 		end
-	else
-		last_purchased[runnerSeedID] = false
 	end
 	if nextPurchase ~= nil then
 		if ControlTraceAll.ENABLED then pcall(ControlTraceAll.Branch, "ConsiderItemPurchase", "thd2_item_purchase.lua:ConsiderItemPurchase:332") end; return nextPurchase

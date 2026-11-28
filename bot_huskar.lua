@@ -38,7 +38,7 @@ function MinionThink( hMinionUnit )
         local ownerBot = GetBot()
         local nMoveRange = 1200
         local nRadius = 500
-        local locationBox = CachedFindAoELocation( ownerBot, 1, false, true, hMinionUnit:GetLocation(), nMoveRange, nRadius, 0, 0 )
+        local locationBox = CachedFindAoELocation( ownerBot, 1, false, true, hMinionUnit:GetLocation(), nMoveRange, nRadius, 0, 0, hMinionUnit )
         if locationBox ~= nil and locationBox.targetloc ~= nil
         and DotaTime() >= nNextMoveTime
         and ShouldMoveBox(hMinionUnit, locationBox.targetloc)

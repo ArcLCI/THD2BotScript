@@ -1,5 +1,6 @@
 -- TP只负责路线、发单和本次读条；原模式继续拥有抵达/取消后的战斗与撤退。
 local T = {REVISION='TP-POLICY-R1.5'}
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local Role = require(GetScriptDirectory()..'/THDFuncLib/displacement_role')
 local Engagement = require(GetScriptDirectory()..'/THDFuncLib/teleport_engagement')
 local Outcome = require(GetScriptDirectory()..'/THDFuncLib/teleport_observation')
@@ -133,7 +134,7 @@ local function World(bot,fresh)
     if not fresh and cache and cache.team==bot:GetTeam() and now>=cache.at and now-cache.at<0.3 then return cache end
     local w={at=now,team=bot:GetTeam(),enemies={},allies={},allyIDs={},towers={},recent={},zones=Zones.Get(bot)}
     local seen={}
-    for _,enemy in ipairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+    for _,enemy in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
         if Valid(enemy) and enemy:CanBeSeen() then
             -- 不对敌人查询IsIllusion；未知目标保留为威胁。
             local id=enemy:GetPlayerID()
@@ -150,10 +151,12 @@ local function World(bot,fresh)
             end
         end
     end
-    for _,ally in ipairs(GetUnitList(UNIT_LIST_ALLIED_HEROES)) do
+    for _,ally in ipairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES)) do
         if Valid(ally) and not ally:IsIllusion() then
             w.allyIDs[ally:GetPlayerID()]=true
-            if ally~=bot and HP(ally)>=0.35 and ally:GetActiveMode()~=BOT_MODE_RETREAT then w.allies[#w.allies+1]=ally end
+            if ally~=bot and HP(ally)>=0.35 and (not ally:IsBot() or ally:GetActiveMode()~=BOT_MODE_RETREAT) then
+                w.allies[#w.allies+1]=ally
+            end
         end
     end
     for index=0,10 do
@@ -256,7 +259,7 @@ local function AnchorSurvives(bot,unit,world,eta,creep)
         end
         for _,enemy in ipairs(world.enemies) do Add(enemy.unit) end
         for _,tower in ipairs(world.towers) do Add(tower) end
-        for _,enemy in ipairs(GetUnitList(UNIT_LIST_ENEMY_CREEPS)) do Add(enemy) end
+        for _,enemy in ipairs(UnitScan.Units(UNIT_LIST_ENEMY_CREEPS)) do Add(enemy) end
     end
     local damage=0
     for _,attacker in ipairs(world.attackers[unit] or {}) do
@@ -446,7 +449,7 @@ function T.Plan(bot,item,goal,context)
     end
     if T.HasCreepTravel(bot) then
         local shortlist={}
-        if not world.creeps then world.creeps=GetUnitList(UNIT_LIST_ALLIED_CREEPS) end
+        if not world.creeps then world.creeps=UnitScan.Units(UNIT_LIST_ALLIED_CREEPS) end
         for _,unit in ipairs(world.creeps) do
             if CreepLegal(bot,unit) then
                 local distance=GetUnitToLocationDistance(unit,goal)

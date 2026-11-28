@@ -288,9 +288,6 @@ function K.Ordinary(bot)
     if not C.IsHero(bot) or not bot:IsAlive() then return false end
     if K.Observe(bot) or Q.IsActive(bot) then return true end
     if C.OtherProtection(bot) or C.Busy(bot) or C.Disabled(bot) then return false end
-    local d,now=C.Data(bot),DotaTime()
-    if now<d.nextOrdinary then return false end
-    d.nextOrdinary=now+0.20
     local c=C.Context(bot)
     local target=ChooseTarget(bot,c)
     local emergency=Items.Emergency(bot,c)

@@ -37,7 +37,7 @@ THDFuncLib/
 ## 模式归属
 
 - `modes/evasive/native_skill_path.lua` 随避让入口与危险区查询共用，负责原生技能避让路径发布。
-- `modes/rune/wasteland_config.lua` 控制开局下河道防埋伏及中路防诱追两个独立开关，由 `opening_rune.lua` 使用；总开关关闭时保留通用等待和原有争符策略。
+- 天辉保留按分路争符，`modes/rune/wasteland_config.lua` 控制下河道防埋伏和中路防诱追。夜魇全队从己方遗迹读取游戏侧 `bot_wards.lua` 发布的开局符点，在 `opening_rune.lua` 中集结、接敌和就近拾取。首抢河道散团后，按回线绕路距离至多派两名 Bot 各查一次己方赏金和另一河道，补查到 0:45 截止。
 - 模式专属实现归入对应目录；共享模式任务/策略归入 `modes/shared`，不在根目录或不同模式目录维护重复实现。
 
 ## 英雄归属

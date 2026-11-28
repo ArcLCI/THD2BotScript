@@ -1,3 +1,5 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
+local Siege = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/high_ground_siege')
 local Actions = require(GetScriptDirectory()..'/THDFuncLib/action_intent')
 local Tasks = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_task')
 local CandidateDebug = require(GetScriptDirectory()..'/THDFuncLib/modes/shared/mode_candidate_debug')
@@ -134,7 +136,7 @@ end
 
 local function CountEnemyHeroesSupportedByBox(box)
 	local count = 0
-	for _, enemyHero in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES))
+	for _, enemyHero in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES))
 	do
 		if J.IsValidHero(enemyHero)
 		and enemyHero:GetTeam() == box:GetTeam()
@@ -211,7 +213,7 @@ function GetSpecialUnitAttackPlan(botMode)
 					candidate = GetMinorikoBoxAttackPlan(enemy, botMode)
 				end
 
-				if candidate ~= nil and IsBetterSpecialUnitPlan(candidate, bestPlan) then
+				if candidate ~= nil and not Siege.Hold(bot,enemy) and IsBetterSpecialUnitPlan(candidate, bestPlan) then
 					bestPlan = candidate
 				end
 			end
@@ -245,6 +247,7 @@ local function TaskSafe(task)
 	if task.kind == 'avoid' then return HasModifierThatNeedToAvoidEffects() end
 	if J.Retreat.ShouldYield(bot, J.Retreat.HIGH) or J.IsSeriouslyRetreating(bot) then return false end
 	if not Actions.ValidTarget(task.target) or not J.CanBeAttacked(task.target) then return false end
+	if Siege.Hold(bot,task.target) then return false end
 	if task.kind == 'yugi' then
 		return GetUnitToUnitDistance(bot,task.target)<=500 and SafeHasModifier(task.target, 'modifier_thdots_yugi04_think_interval')
 	end
@@ -290,7 +293,6 @@ function Think()
 	local IsAttackingSpecialUnit=task.kind=='special'
 	local IsYugi04=task.kind=='yugi'
 	local specialTarget,yugi04Target=task.target,task.target
-    if not Timer.ShouldRunBotTask(bot, 'team_roam_think', 0.20, 0.03) then return end
     if J.CanNotUseAction(bot) then return end
 	if task.kind=='clown_exit' then
 		-- 固定出口完整执行；不会因debuff刚消失就恢复旧追击，也不进入额外桥接阶段。

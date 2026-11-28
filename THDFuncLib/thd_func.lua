@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local J = {}
 local Illusion = require(GetScriptDirectory()..'/THDFuncLib/illusion')
@@ -433,7 +434,7 @@ function J.GetSpecialModeAllies( bot, nDistance, nMode )
 		local member = GetTeamMember( i )
 		if member ~= nil and member:IsAlive()
 		then
-			if member:GetActiveMode() == nMode
+			if member:IsBot() and member:GetActiveMode() == nMode
 				and GetUnitToUnitDistance( member, bot ) <= nDistance
 			then
 				table.insert( allyList, member )
@@ -532,11 +533,21 @@ function J.IsRetreating( bot, abilityName, options )
 		
 end
 
+-- 开局抢符模式实际接敌时，一级技能沿用英雄自己的进攻判断和目标。
+local function DireOpeningFightTarget(bot)
+	local state=bot.THD_ModeTasks and bot.THD_ModeTasks.rune
+	local task=state and state.active
+	if not task or task.openingGroup~='dire_all' or task.phase~='fight' or bot:GetActiveMode()~=BOT_MODE_RUNE then return nil end
+	local enemy=task.openingEnemy
+	if enemy and J.CanBeAttacked(enemy) and GetUnitToUnitDistance(bot,enemy)<=1000 then return enemy end
+end
+
 function J.IsGoingOnSomeone( bot )
 
 	local mode = bot:GetActiveMode()
 
-	return mode == BOT_MODE_ROAM
+	return (mode == BOT_MODE_RUNE and DireOpeningFightTarget(bot) ~= nil)
+		or mode == BOT_MODE_ROAM
 		or mode == BOT_MODE_TEAM_ROAM
 		or mode == BOT_MODE_GANK
 		or mode == BOT_MODE_ATTACK
@@ -762,7 +773,7 @@ end
 function J.GetEnemiesNearLoc(vLoc, nRadius)
 
 	local enemies = {}
-	for _, enemyHero in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES))
+	for _, enemyHero in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES))
 	do
 		if J.IsValidHero(enemyHero)
 		and GetUnitToLocationDistance(enemyHero, vLoc) <= nRadius
@@ -990,7 +1001,7 @@ function J.GetInventoryNetworth()
 				end
 			end
 		end
-		for _, enemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES)) do
+		for _, enemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES)) do
 			if J.IsValidHero(enemy)
 			and not J.IsSuspiciousIllusion(enemy)
 			then
@@ -1019,6 +1030,8 @@ function J.GetProperTarget( bot )
 	local target = nil
 	if ( bot:GetTeam() == GetBot():GetTeam() )
 	then
+		local enemy=DireOpeningFightTarget(bot)
+		if enemy then return enemy end
 		target = bot:GetTarget()
 	end
 	if target == nil and bot:CanBeSeen()
@@ -1267,10 +1280,11 @@ function J.GetTotalAttackWillRealDamage( nUnit, nTime )
 end
 
 function J.IsAnyAllyDefending(bot, lane)
-	for _, allyHero in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES))
+	for _, allyHero in pairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES))
 	do
 		if J.IsValidHero(allyHero)
 		and J.IsNotSelf(bot, allyHero)
+		and allyHero:IsBot()
 		then
 			local mode = allyHero:GetActiveMode()
 			if (mode == BOT_MODE_DEFEND_TOWER_TOP and lane == LANE_TOP)
@@ -1374,15 +1388,15 @@ function J.GetNearbyHeroes(bot, nRadius, bEnemy, bBotMode)
 
 		if radius > NEARBY_HERO_FALLBACK_RADIUS then
 			if bEnemy then
-				candidates = GetUnitList(UNIT_LIST_ENEMY_HEROES)
+				candidates = UnitScan.Units(UNIT_LIST_ENEMY_HEROES)
 			else
-				candidates = GetUnitList(UNIT_LIST_ALLIED_HEROES)
+				candidates = UnitScan.Units(UNIT_LIST_ALLIED_HEROES)
 			end
 
 			for _, hero in pairs(candidates) do
 				if J.IsValidHero(hero)
 				and GetUnitToUnitDistanceSqr(bot, hero) <= radiusSqr
-				and (bBotMode == BOT_MODE_NONE or hero:GetActiveMode() == bBotMode)
+				and (bBotMode == BOT_MODE_NONE or (hero:IsBot() and hero:GetActiveMode() == bBotMode))
 				then
 					table.insert(LastGetNearbyHeroesResult[tag], hero)
 				end
@@ -1404,7 +1418,8 @@ function J.GetNearbyHeroes(bot, nRadius, bEnemy, bBotMode)
 	local result = nil
 	local checkTeam = bot:GetTeam() == team
 	for index, hero in ipairs(units) do
-		if not J.IsValidHero(hero) or (checkTeam and ((hero:GetTeam() ~= team) ~= (bEnemy == true))) then
+		if not J.IsValidHero(hero) or (checkTeam and ((hero:GetTeam() ~= team) ~= (bEnemy == true)))
+		or GetUnitToUnitDistanceSqr(bot, hero) > radiusSqr then
 			if result == nil then
 				result = {}
 				for previous = 1, index - 1 do result[#result + 1] = units[previous] end

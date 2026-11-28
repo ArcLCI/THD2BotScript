@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 
 require(GetScriptDirectory() ..  "/thd2_item_usage")
@@ -183,7 +184,7 @@ function ConsiderAbilityKomachi03()
 	end
 
 	--local tableNearbyEnemyHeroes = CachedGetNearbyHeroes( npcBot, 1600, true, BOT_MODE_NONE )
-	for _,npcEnemy in pairs(GetUnitList(UNIT_LIST_ENEMY_HEROES))
+	for _,npcEnemy in pairs(UnitScan.Units(UNIT_LIST_ENEMY_HEROES))
 	do
 		if ( npcEnemy~=nil )
 		then

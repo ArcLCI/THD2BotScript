@@ -198,7 +198,7 @@ function AbilityUsageThink()
 		BurstPolicy.Update(bot,{protected=true,protectedReason='neutral_lifecycle'})
 		return
 	end
-	-- 爆发推进必须先于0.10秒常规决策节流、共享资源物品及自身动作保护。
+	-- 爆发推进先于共享资源物品和自身动作保护。
 	local burstOwned = Burst.Update(bot)
 	-- 保留爆发的回执观察；W仅在模式接管后逐回调推进，等待候选不持动作锁。
 	local backstepOwned = not burstOwned and Backstep.Update(bot)
@@ -211,16 +211,11 @@ function AbilityUsageThink()
 	if ConsiderSharedResourceItems(bot) then return end
 	if J.CanNotUseAction(bot) then return end
 	if Consumables.IsCastConfirmationPending(bot) then return end
-	-- 目标与塔危险评估有界限频，动作保护本身仍在每次入口检查。
-	local now = DotaTime()
-	local continuingCombat = Burst.InCombat(bot)
-	if not continuingCombat and now - (bot.THD_TeiLastThink or -90) < 0.10 then return end
-	bot.THD_TeiLastThink = now
 	if not bot.THD_TeiLoaded then
 		bot.THD_TeiLoaded = true
 		print(string.format('[BOT][Tei] run=%s team=%d player=%d event=loaded profile=damage', RUN_ID, bot:GetTeam(), bot:GetPlayerID()))
 	end
-	ObserveAbilityUsageTask(bot, 'tei_ability_usage', continuingCombat and 0 or 0.10)
+	ObserveAbilityUsageTask(bot, 'tei_ability_usage', 0)
 	local q = bot:GetAbilityByName('ability_thdots_tei01')
 	local w = bot:GetAbilityByName('ability_thdots_tei02')
 	local e = bot:GetAbilityByName('ability_thdots_tei03')

@@ -1,3 +1,4 @@
+local UnitScan = require(GetScriptDirectory()..'/THDFuncLib/unit_scan')
 local ControlTraceAll = require(GetScriptDirectory()..'/THDFuncLib/control_trace')
 local HeroAoE = require(GetScriptDirectory()..'/THDFuncLib/hero_aoe')
 local MotionCastTrace = require(GetScriptDirectory()..'/THDFuncLib/motion_cast_trace')
@@ -215,7 +216,7 @@ function ConsiderAbilityHatate04()
 		end
 	end
 	
-	for _,npcFriend in pairs(GetUnitList(UNIT_LIST_ALLIED_HEROES))
+	for _,npcFriend in pairs(UnitScan.Units(UNIT_LIST_ALLIED_HEROES))
 		do
 			if ( npcFriend~=nil )
 			then
